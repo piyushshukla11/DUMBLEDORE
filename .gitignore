@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Secrets and local data
+.env
+.env.*
+*.db
+*.sqlite
+*.log
+
+# Internal workflow (kept local, not published)
+docs/
+evals/results/
+
+# Local progress log
+progress.md
