@@ -37,6 +37,7 @@ class Settings(BaseModel):
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
     auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
+    context_tokens: int = Field(default=6000, ge=500)
 
     @field_validator("base_url")
     @classmethod
@@ -92,6 +93,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
         "DUMBLEDORE_TIMEOUT": "timeout",
+        "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
     }
     for env_key, field_name in env_map.items():
         env_val = os.environ.get(env_key)
