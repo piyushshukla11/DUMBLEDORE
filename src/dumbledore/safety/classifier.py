@@ -161,7 +161,17 @@ _GIT_SAFE_FLAGS = {
     "-p",
     "-n",
 }
-_GIT_BRANCH_SAFE_FLAGS = {"--list", "-l", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--show-current"}
+_GIT_BRANCH_SAFE_FLAGS = {
+    "--list",
+    "-l",
+    "-a",
+    "--all",
+    "-r",
+    "--remotes",
+    "-v",
+    "-vv",
+    "--show-current",
+}
 
 
 class _RawScan(BaseModel):
@@ -222,7 +232,11 @@ def _scan_raw_constructs(segment: str) -> _RawScan:
                 while j < n and segment[j].isspace():
                     j += 1
                 k = j
-                while k < n and not segment[k].isspace() and segment[k] not in (";", "|", "&"):
+                while (
+                    k < n
+                    and not segment[k].isspace()
+                    and segment[k] not in (";", "|", "&")
+                ):
                     k += 1
                 target = segment[j:k].strip("'\"")
                 if _BLOCK_DEVICE_RE.match(target):
@@ -332,7 +346,19 @@ def _base_cmd(token: str) -> str:
 
 def _is_critical_root_target(token: str) -> bool:
     raw = token.strip()
-    if raw in ("/", "/*", "~", "~/", "~/*", "$HOME", "$HOME/", "$HOME/*", "${HOME}", "${HOME}/", "${HOME}/*"):
+    if raw in (
+        "/",
+        "/*",
+        "~",
+        "~/",
+        "~/*",
+        "$HOME",
+        "$HOME/",
+        "$HOME/*",
+        "${HOME}",
+        "${HOME}/",
+        "${HOME}/*",
+    ):
         return True
     if raw.startswith(("${HOME}/", "$HOME/", "~/")):
         # Treat empty/globbed home targets as critical; specific subpaths like ~/x are not.
@@ -340,14 +366,23 @@ def _is_critical_root_target(token: str) -> bool:
         if suffix in ("", "*"):
             return True
     cleaned = raw.rstrip("/") or "/"
-    return cleaned in _TOP_LEVEL_SYSTEM_DIRS or cleaned in ("/", "~", "$HOME", "${HOME}")
+    return cleaned in _TOP_LEVEL_SYSTEM_DIRS or cleaned in (
+        "/",
+        "~",
+        "$HOME",
+        "${HOME}",
+    )
 
 
 def _has_recursive_flag(tokens: list[str]) -> bool:
     for tok in tokens:
         if tok == "--recursive":
             return True
-        if tok.startswith("-") and not tok.startswith("--") and ("r" in tok or "R" in tok):
+        if (
+            tok.startswith("-")
+            and not tok.startswith("--")
+            and ("r" in tok or "R" in tok)
+        ):
             return True
     return False
 
@@ -365,7 +400,9 @@ def _extract_embedded_commands(segment: str) -> list[str]:
     found: list[str] = []
     for regex in (_CMD_SUB_RE, _PROC_SUB_RE):
         for match in regex.finditer(segment):
-            inner = match.group(1) or (match.group(2) if match.lastindex and match.lastindex >= 2 else None)
+            inner = match.group(1) or (
+                match.group(2) if match.lastindex and match.lastindex >= 2 else None
+            )
             if inner and inner.strip():
                 found.append(inner.strip())
     return found
@@ -417,7 +454,10 @@ def _unwrap_iteratively(tokens: list[str]) -> tuple[list[str], str | None, list[
 
         if cmd == "timeout":
             while rest and rest[0].startswith("-"):
-                if rest[0] in ("-s", "-k", "--signal", "--kill-after") and len(rest) > 1:
+                if (
+                    rest[0] in ("-s", "-k", "--signal", "--kill-after")
+                    and len(rest) > 1
+                ):
                     rest = rest[2:]
                 else:
                     rest = rest[1:]
@@ -693,7 +733,12 @@ def _classify_segment(
                 )
 
     if cmd.startswith("mkfs"):
-        return SafetyLevel.BLOCK, [f"Filesystem format command '{cmd}'"], touched_sensitive, cmd
+        return (
+            SafetyLevel.BLOCK,
+            [f"Filesystem format command '{cmd}'"],
+            touched_sensitive,
+            cmd,
+        )
 
     if cmd == "dd":
         for arg in args:

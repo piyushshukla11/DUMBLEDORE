@@ -85,7 +85,7 @@ def test_real_bash_interactive_hook(tmp_path: Path) -> None:
     bin_dir.mkdir()
     stub = bin_dir / "dumbledore"
     stub.write_text(
-        f"#!/bin/sh\necho \"$*\" >> {str(log_file)!r}\n",
+        f'#!/bin/sh\necho "$*" >> {str(log_file)!r}\n',
         encoding="utf-8",
     )
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
@@ -113,7 +113,11 @@ def test_real_bash_interactive_hook(tmp_path: Path) -> None:
     lines: list[str] = []
     while time.monotonic() < deadline:
         if log_file.is_file():
-            lines = [ln for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            lines = [
+                ln
+                for ln in log_file.read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
             if len(lines) >= 3:
                 break
         time.sleep(0.05)
@@ -121,5 +125,7 @@ def test_real_bash_interactive_hook(tmp_path: Path) -> None:
     assert all("_dumbledore_precmd" not in ln for ln in lines)
     assert any("--cmd echo hello_hook --exit 0" in ln for ln in lines)
     assert any("--cmd false --exit 1" in ln for ln in lines)
-    dw_lines = [ln for ln in lines if "--cmd false --exit 1" in ln and "--output-file" in ln]
+    dw_lines = [
+        ln for ln in lines if "--cmd false --exit 1" in ln and "--output-file" in ln
+    ]
     assert len(dw_lines) == 1

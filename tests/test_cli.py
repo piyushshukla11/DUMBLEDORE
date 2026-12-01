@@ -169,7 +169,7 @@ def test_ask_denied_command_via_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marker = tmp_path / "denied.txt"
-    cmd = f'"{sys.executable}" -c "open({str(marker)!r}, \'w\').write(\'no\')"'
+    cmd = f"\"{sys.executable}\" -c \"open({str(marker)!r}, 'w').write('no')\""
     scripted = [
         json.dumps({"tool": "run_command", "args": {"command": cmd}}),
         json.dumps({"answer": "Did not run it."}),

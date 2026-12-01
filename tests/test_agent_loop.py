@@ -142,7 +142,7 @@ def test_agent_unknown_tool_and_bad_args_recover() -> None:
 
 def test_agent_denied_approval_skips_execution(tmp_path: Path) -> None:
     marker = tmp_path / "should_not_exist"
-    cmd = f'"{sys.executable}" -c "open({str(marker)!r}, \'w\').write(\'x\')"'
+    cmd = f"\"{sys.executable}\" -c \"open({str(marker)!r}, 'w').write('x')\""
     llm = FakeLLM(
         [
             json.dumps({"tool": "run_command", "args": {"command": cmd}}),

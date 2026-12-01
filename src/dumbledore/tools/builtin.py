@@ -88,7 +88,9 @@ class ListDirTool(Tool[ListDirArgs]):
         except OSError as exc:
             return ToolResult(ok=False, error=f"Failed to list {target}: {exc}")
 
-        lines = [f"{entry.name}/" if entry.is_dir() else entry.name for entry in entries]
+        lines = [
+            f"{entry.name}/" if entry.is_dir() else entry.name for entry in entries
+        ]
         return ToolResult(ok=True, output="\n".join(lines))
 
 
@@ -123,7 +125,9 @@ class RunCommandTool(Tool[RunCommandArgs]):
         verdict = classify(args.command)
         if verdict.level == SafetyLevel.BLOCK:
             reasons = "; ".join(verdict.reasons) or "blocked by safety classifier"
-            return ToolResult(ok=False, error=f"Blocked by safety classifier: {reasons}")
+            return ToolResult(
+                ok=False, error=f"Blocked by safety classifier: {reasons}"
+            )
 
         cwd = str(Path(args.cwd).expanduser()) if args.cwd else None
         try:

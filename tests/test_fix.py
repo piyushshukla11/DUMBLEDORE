@@ -128,7 +128,11 @@ def test_fix_prompt_frames_untrusted_output_and_escapes_closing_tag(
         captured_prompts.append(body["messages"][-1]["content"])
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": json.dumps({"answer": "Explained."})}}]},
+            json={
+                "choices": [
+                    {"message": {"content": json.dumps({"answer": "Explained."})}}
+                ]
+            },
         )
 
     monkeypatch.setattr(

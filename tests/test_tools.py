@@ -112,7 +112,9 @@ def test_run_command_success_failure_timeout_and_hook(tmp_path: Path) -> None:
     assert ok_res.output == "hi"
 
     fail_res = asyncio.run(
-        tool.run(RunCommandArgs(command=f'"{sys.executable}" -c "import sys; sys.exit(3)"'))
+        tool.run(
+            RunCommandArgs(command=f'"{sys.executable}" -c "import sys; sys.exit(3)"')
+        )
     )
     assert fail_res.ok is False
     assert "exited with code 3" in (fail_res.error or "")
@@ -170,7 +172,7 @@ def test_run_command_timeout_kills_process_group(tmp_path: Path) -> None:
 
 def test_run_command_caps_large_output() -> None:
     total = MAX_COMMAND_OUTPUT_CHARS + 500
-    cmd = f'"{sys.executable}" -c "print(\'A\' * 100 + \'B\' * {total - 200} + \'Z\' * 100)"'
+    cmd = f"\"{sys.executable}\" -c \"print('A' * 100 + 'B' * {total - 200} + 'Z' * 100)\""
     tool = RunCommandTool()
     res = asyncio.run(tool.run(RunCommandArgs(command=cmd)))
     assert res.ok is True
