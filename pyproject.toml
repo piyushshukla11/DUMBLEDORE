@@ -17,7 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
-dependencies = ["pydantic>=2", "httpx", "rich", "typer", "dateparser>=1.2"]
+dependencies = ["pydantic>=2.14.4", "httpx", "rich", "typer", "dateparser>=1.2"]
 
 [project.urls]
 Repository = "https://github.com/piyushshukla11/DUMBLEDORE"
