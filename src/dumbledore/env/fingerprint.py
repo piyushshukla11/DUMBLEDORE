@@ -93,7 +93,9 @@ def _detect_git_state(cwd: Path) -> tuple[str | None, bool | None]:
             timeout=1.0,
             check=False,
         )
-        dirty = bool(status_proc.stdout.strip()) if status_proc.returncode == 0 else None
+        dirty = (
+            bool(status_proc.stdout.strip()) if status_proc.returncode == 0 else None
+        )
         return branch, dirty
     except (OSError, subprocess.TimeoutExpired):
         return None, None
@@ -148,7 +150,11 @@ def clear_cache() -> None:
 def render(*, use_cache: bool = True) -> str:
     global _cached_render, _cached_at
     now = time.monotonic()
-    if use_cache and _cached_render is not None and (now - _cached_at) < _CACHE_TTL_SECONDS:
+    if (
+        use_cache
+        and _cached_render is not None
+        and (now - _cached_at) < _CACHE_TTL_SECONDS
+    ):
         return _cached_render
 
     text = format_fingerprint(collect_fingerprint())

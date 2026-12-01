@@ -204,11 +204,15 @@ async def search_index(
     rrf_scores: dict[int, float] = {}
     meta: dict[int, tuple[str, int, int, str]] = {}
 
-    for rank, (cid, path, start_line, end_line, text, _) in enumerate(bm25_rows, start=1):
+    for rank, (cid, path, start_line, end_line, text, _) in enumerate(
+        bm25_rows, start=1
+    ):
         rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
         meta[cid] = (path, start_line, end_line, text)
 
-    for rank, (cid, path, start_line, end_line, text, _) in enumerate(semantic_rows, start=1):
+    for rank, (cid, path, start_line, end_line, text, _) in enumerate(
+        semantic_rows, start=1
+    ):
         rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
         meta[cid] = (path, start_line, end_line, text)
 

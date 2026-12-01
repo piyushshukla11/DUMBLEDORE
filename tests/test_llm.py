@@ -217,7 +217,10 @@ def test_list_models() -> None:
         assert str(request.url) == "http://localhost:11434/v1/models"
         return httpx.Response(
             200,
-            json={"object": "list", "data": [{"id": "qwen2.5:7b"}, {"id": "llama3.2:latest"}]},
+            json={
+                "object": "list",
+                "data": [{"id": "qwen2.5:7b"}, {"id": "llama3.2:latest"}],
+            },
         )
 
     client = LLMClient(

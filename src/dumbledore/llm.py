@@ -47,7 +47,10 @@ def _build_response_format(
             },
         }
 
-    if response_schema.get("type") == "json_schema" and "json_schema" in response_schema:
+    if (
+        response_schema.get("type") == "json_schema"
+        and "json_schema" in response_schema
+    ):
         return response_schema
 
     return {
@@ -134,9 +137,7 @@ class LLMClient:
         try:
             data = response.json()
         except ValueError as exc:
-            raise LLMResponseError(
-                f"Invalid JSON from {self.base_url}{path}"
-            ) from exc
+            raise LLMResponseError(f"Invalid JSON from {self.base_url}{path}") from exc
 
         if not isinstance(data, dict):
             raise LLMResponseError(f"Expected JSON object from {self.base_url}{path}")
@@ -147,7 +148,11 @@ class LLMClient:
         items = data.get("data")
         if not isinstance(items, list):
             raise LLMResponseError("Malformed /models response: missing 'data' list")
-        return [item["id"] for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)]
+        return [
+            item["id"]
+            for item in items
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
 
     async def chat(
         self,
@@ -170,17 +175,23 @@ class LLMClient:
         if temperature is not None:
             payload["temperature"] = temperature
         if response_schema is not None:
-            payload["response_format"] = _build_response_format(response_schema, schema_name)
+            payload["response_format"] = _build_response_format(
+                response_schema, schema_name
+            )
 
         data = await self._request("POST", "/chat/completions", json=payload)
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
-            raise LLMResponseError("Malformed /chat/completions response: missing choices")
+            raise LLMResponseError(
+                "Malformed /chat/completions response: missing choices"
+            )
 
         message = choices[0].get("message") if isinstance(choices[0], dict) else None
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
-            raise LLMResponseError("Malformed /chat/completions response: missing message content")
+            raise LLMResponseError(
+                "Malformed /chat/completions response: missing message content"
+            )
         return content
 
     async def chat_structured(

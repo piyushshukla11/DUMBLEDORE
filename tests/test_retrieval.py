@@ -59,7 +59,9 @@ def test_indexer_excludes_sensitive_binary_large_and_ignored(tmp_path: Path) -> 
     try:
         stats = asyncio.run(index_directory(store, repo, allowed_roots=[tmp_path]))
         assert stats.indexed == 15
-        indexed_names = {Path(p).name for p in store.list_files_under(str(repo.resolve()))}
+        indexed_names = {
+            Path(p).name for p in store.list_files_under(str(repo.resolve()))
+        }
         assert ".env" not in indexed_names
         assert "id_rsa" not in indexed_names
         assert "binary.dat" not in indexed_names
@@ -154,7 +156,9 @@ def test_hybrid_ranking_with_fake_embedder(tmp_path: Path) -> None:
             index_directory(store, repo, allowed_roots=[tmp_path], embedder=fake_embed)
         )
         resp = asyncio.run(
-            search_index(store, "semantic concept", limit=5, embed_query=fake_query_embed)
+            search_index(
+                store, "semantic concept", limit=5, embed_query=fake_query_embed
+            )
         )
         assert resp.used_semantic is True
         assert resp.results
@@ -209,7 +213,9 @@ def test_parse_query_filters() -> None:
 def test_indexer_redacts_content_and_skips_private_key_blocks(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "readme.md").write_text("# Project\n\nNormal documentation.\n", encoding="utf-8")
+    (repo / "readme.md").write_text(
+        "# Project\n\nNormal documentation.\n", encoding="utf-8"
+    )
     (repo / "notes.txt").write_text(
         "notes\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n",
         encoding="utf-8",
@@ -220,7 +226,9 @@ def test_indexer_redacts_content_and_skips_private_key_blocks(tmp_path: Path) ->
     )
     (repo / "secrets.yml").write_text("api_key: fake-api-999\n", encoding="utf-8")
     (repo / "credentials.json").write_text('{"token": "fake"}\n', encoding="utf-8")
-    (repo / ".npmrc").write_text("//registry.npmjs.org/:_authToken=fake\n", encoding="utf-8")
+    (repo / ".npmrc").write_text(
+        "//registry.npmjs.org/:_authToken=fake\n", encoding="utf-8"
+    )
     (repo / ".env").write_text("SECRET=fake\n", encoding="utf-8")
     nested = repo / "nested"
     nested.mkdir()
@@ -230,7 +238,9 @@ def test_indexer_redacts_content_and_skips_private_key_blocks(tmp_path: Path) ->
     store = IndexStore(tmp_path / "index.db")
     try:
         asyncio.run(index_directory(store, repo, allowed_roots=[tmp_path]))
-        indexed_names = {Path(p).name for p in store.list_files_under(str(repo.resolve()))}
+        indexed_names = {
+            Path(p).name for p in store.list_files_under(str(repo.resolve()))
+        }
         assert indexed_names == {"readme.md", "config.yaml"}
 
         # config.yaml must have secrets redacted in stored chunks.

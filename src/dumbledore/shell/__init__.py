@@ -8,4 +8,8 @@ ShellName = Literal["bash", "zsh", "fish"]
 
 def get_hook_script(shell: ShellName) -> str:
     filename = f"dumbledore.{shell}"
-    return resources.files("dumbledore.shell").joinpath(filename).read_text(encoding="utf-8")
+    return (
+        resources.files("dumbledore.shell")
+        .joinpath(filename)
+        .read_text(encoding="utf-8")
+    )

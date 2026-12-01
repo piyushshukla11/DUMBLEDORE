@@ -124,10 +124,7 @@ def test_concurrent_appends_stay_valid_jsonl(tmp_path: Path) -> None:
         f"d = Path({str(tmp_path)!r}); "
         "[append_history(d, command=f'cmd_{i}', exit_code=0, cwd='.') for i in range(50)]"
     )
-    procs = [
-        subprocess.Popen([sys.executable, "-c", worker])
-        for _ in range(4)
-    ]
+    procs = [subprocess.Popen([sys.executable, "-c", worker]) for _ in range(4)]
     for proc in procs:
         assert proc.wait(timeout=15) == 0
 

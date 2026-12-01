@@ -71,6 +71,15 @@ def test_check_permission_with_callback() -> None:
 def test_run_command_policy_uses_classifier() -> None:
     tool = RunCommandTool()
     assert decide(tool, RunCommandArgs(command="rm -rf /")) == Decision.DENY
-    assert decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=False) == Decision.ASK
-    assert decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=True) == Decision.ALLOW
-    assert decide(tool, RunCommandArgs(command="rm -rf build"), auto_run_safe=True) == Decision.ASK
+    assert (
+        decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=False)
+        == Decision.ASK
+    )
+    assert (
+        decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=True)
+        == Decision.ALLOW
+    )
+    assert (
+        decide(tool, RunCommandArgs(command="rm -rf build"), auto_run_safe=True)
+        == Decision.ASK
+    )

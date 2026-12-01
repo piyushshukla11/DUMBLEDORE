@@ -88,7 +88,9 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
         dumped = args.model_dump()
         if "command" in dumped:
             verdict = classify(str(dumped["command"]))
-            reasons = "; ".join(verdict.reasons) if verdict.reasons else "requires approval"
+            reasons = (
+                "; ".join(verdict.reasons) if verdict.reasons else "requires approval"
+            )
             console.print(
                 Panel(
                     f"[bold]{dumped['command']}[/bold]\n"
@@ -232,7 +234,9 @@ def index_update() -> None:
             total_removed += stats.removed
     finally:
         store.close()
-    console.print(f"Updated {len(roots)} root(s): {total_indexed} indexed, {total_removed} removed.")
+    console.print(
+        f"Updated {len(roots)} root(s): {total_indexed} indexed, {total_removed} removed."
+    )
 
 
 @index_app.command("remove")
@@ -282,12 +286,16 @@ def find_cmd(
         store.close()
 
     if not response.used_semantic:
-        console.print("[dim]Semantic embeddings unavailable; using keyword search.[/dim]")
+        console.print(
+            "[dim]Semantic embeddings unavailable; using keyword search.[/dim]"
+        )
     if not response.results:
         console.print("No matching files found.")
         return
     for res in response.results:
-        console.print(f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}")
+        console.print(
+            f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}"
+        )
 
 
 @app.command()
@@ -332,7 +340,9 @@ def hook_print(
     """Print the shell hook snippet for your rc file."""
     normalized = shell.lower()
     if normalized not in ("bash", "zsh", "fish"):
-        Console().print(f"[red]Unsupported shell:[/red] {shell}. Use bash, zsh, or fish.")
+        Console().print(
+            f"[red]Unsupported shell:[/red] {shell}. Use bash, zsh, or fish."
+        )
         raise typer.Exit(code=1)
     typer.echo(get_hook_script(normalized), nl=False)
 
@@ -364,7 +374,9 @@ def hook_record(
             size = handle.tell()
             handle.seek(max(0, size - max_bytes))
             output = handle.read(max_bytes).decode("utf-8", errors="replace")
-    timestamp = datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
+    timestamp = (
+        datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
+    )
     append_history(
         settings.data_dir,
         command=cmd,
@@ -377,7 +389,9 @@ def hook_record(
 
 @app.command()
 def fix(
-    last: int = typer.Option(1, "--last", min=1, help="Pick the Nth most recent failure."),
+    last: int = typer.Option(
+        1, "--last", min=1, help="Pick the Nth most recent failure."
+    ),
 ) -> None:
     """Explain the last failed command and propose a fix."""
     console = Console()
@@ -387,7 +401,9 @@ def fix(
         console.print("No failed command found in history.")
         return
 
-    output_block = entry.output.strip() or "(no output captured; run with `dw <cmd>` to capture)"
+    output_block = (
+        entry.output.strip() or "(no output captured; run with `dw <cmd>` to capture)"
+    )
     safe_cmd = escape_tool_output(entry.command)
     safe_output = escape_tool_output(output_block)
     prompt = (
@@ -421,4 +437,3 @@ def fix(
         raise typer.Exit(code=1)
 
     console.print(result.answer)
-

@@ -1,7 +1,96 @@
 # Dumbledore
 
 Local-first, open-source AI assistant for developers (Linux first).
-Explains commands, fixes errors, finds and summarizes files, drafts, and later
-captures commitments and reminds you. Local model via Ollama. Approve before it acts.
 
-Status: planning / scaffolding. See `docs/PLAN.md` and `prompts/`.
+Status: early development.
+
+## Features
+
+- `dumbledore ask "<question>"`: ReAct tool-calling loop over local files and shell commands with rich output and explicit approval prompts.
+- `dumbledore doctor`: checks Ollama reachability and model availability.
+- `dumbledore index add <dir>` / `status` / `update` / `remove`: indexes files inside `allowed_roots` into SQLite FTS5 with secret redaction.
+- `dumbledore find "<query>"`: hybrid BM25 + optional Ollama embedding search (silently falls back to keyword-only when embeddings are unavailable).
+- `dumbledore hook print <bash|zsh|fish>`: prints shell hook snippets (and the `dw` output-capture wrapper) for recording command history.
+- `dumbledore fix [--last N]`: explains the last failed command and proposes a fix through the safety classifier and approval flow.
+- Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
+
+## Requirements
+
+- Python 3.11+
+- [Ollama](https://ollama.com) running locally (default `http://localhost:11434/v1`)
+
+## Install and Quick Start
+
+```bash
+pip install -e ".[dev]"
+ollama pull qwen2.5:7b
+dumbledore doctor
+dumbledore ask "what files are in this directory?"
+```
+
+To enable shell hooks for `dumbledore fix`, add the printed snippet to your shell rc file:
+
+```bash
+eval "$(dumbledore hook print bash)"
+```
+
+## How Safety Works
+
+- **Risk tiers**: tools are tagged `read`, `draft`, `write`, or `destructive`. `read` and `draft` are allowed automatically; `write` and `destructive` require user confirmation (`y/N`).
+- **Deterministic command classifier**: `run_command` is evaluated by deterministic Python rules (`src/dumbledore/safety/classifier.py`) before execution, never by an LLM. Commands are split into segments, unwrapped through subshells and wrappers, and classified as `safe`, `ask`, or `block`. Blocked commands never run even if approved.
+- **Allowed folders**: file tools (`read_file`, `list_dir`) only access paths inside `allowed_roots` (defaulting to the current project directory, never `~` or `/`) and block sensitive files (`.env`, SSH keys, cloud credentials, browser profiles).
+- **Untrusted tool output**: tool and shell outputs are wrapped in `<tool_output>` delimiters with tag escaping so file or command output cannot inject instructions.
+
+## Configuration
+
+Settings load from `~/.config/dumbledore/config.toml` and can be overridden with environment variables:
+
+| Setting | Env Variable | Default |
+|---|---|---|
+| `model` | `DUMBLEDORE_MODEL` | `qwen2.5:7b` |
+| `embed_model` | `DUMBLEDORE_EMBED_MODEL` | `nomic-embed-text` |
+| `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
+| `data_dir` | `DUMBLEDORE_DATA_DIR` | `~/.local/share/dumbledore` |
+| `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |
+| `allowed_roots` | `DUMBLEDORE_ALLOWED_ROOTS` | `[cwd]` (empty if `~` or `/`) |
+| `auto_run_safe` | `DUMBLEDORE_AUTO_RUN_SAFE` | `false` |
+| `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
+
+## Project Layout
+
+```
+src/dumbledore/
+  agent/      # ReAct loop and permission policy
+  env/        # System fingerprint and command history ring buffer
+  retrieval/  # File indexing and hybrid search
+  safety/     # Deterministic shell command classifier and redaction
+  shell/      # bash, zsh, and fish hook scripts
+  tools/      # Tool registry, path scope, and builtin tools
+tests/        # Offline pytest suite
+```
+
+## Development
+
+```bash
+pytest -q
+ruff check .
+ruff format --check .
+```
+
+## Roadmap
+
+- [x] CLI skeleton and Ollama client
+- [x] ReAct agent loop and approval policy
+- [x] Deterministic shell command safety classifier
+- [x] System fingerprint, shell hooks, and `dumbledore fix`
+- [x] File indexing and hybrid search
+- [ ] Git helper, log analysis, and undoable action log
+- [ ] Commitment capture and reminders
+
+## AI assistance
+
+AI coding tools were used as a tool while building this project. All changes are reviewed, tested and merged by the maintainers.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
