@@ -191,7 +191,7 @@ async def _ask_with_client(
     )
     for plugin_name, problem in plugin_report.problems.items():
         console.print(
-            f"[yellow]Plugin {plugin_name} skipped:[/yellow] {escape(problem)}"
+            f"[yellow]Plugin {plugin_name} skipped:[/yellow] {markup_safe(problem)}"
         )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
