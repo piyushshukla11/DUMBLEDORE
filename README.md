@@ -16,6 +16,9 @@ Status: early development.
 - `dumbledore summarize <file> [--focus "..."]`: summarizes large files in parts.
 - `dumbledore commit-msg`, `explain-diff [--staged]`, `branch-summary`: read-only git helpers that draft text and never commit.
 - `dumbledore logs <file>` or `logs --journal <unit>`: groups log lines into templates (Drain) and explains the likely causes.
+- `dumbledore remind add|list|done|dismiss|snooze`: reminders with natural dates ("tomorrow at 5pm"), parsed by fixed rules rather than by the model.
+- `dumbledore remind capture "I'll send it by Friday"`: finds a commitment in a sentence and asks before saving it.
+- `dumbledore remind watch` (or `remind check` from cron, or `remind service` for a systemd user unit): desktop notifications through `notify-send` when something is due.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -72,6 +75,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 src/dumbledore/
   agent/      # ReAct loop and permission policy
   env/        # System fingerprint and command history ring buffer
+  reminders/  # Date parsing, commitment capture, notifications, scheduler
   retrieval/  # File indexing and hybrid search
   safety/     # Deterministic shell command classifier and redaction
   shell/      # bash, zsh, and fish hook scripts
@@ -96,7 +100,9 @@ ruff format --check .
 - [x] System fingerprint, shell hooks, and `dumbledore fix`
 - [x] File indexing and hybrid search
 - [x] Git helper, log analysis, summarization, and undoable action log
-- [ ] Commitment capture and reminders
+- [x] Commitment capture and reminders
+- [ ] Screen capture and desktop control
+- [ ] Voice and wake word
 
 ## AI assistance
 
