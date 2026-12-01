@@ -97,3 +97,21 @@ def test_local_checks_and_worst(tmp_path: Path) -> None:
     assert worst(checks[:1]) == OK
     assert worst([*checks, health.Check("x", FAIL, "")]) == FAIL
     assert worst([health.Check("x", WARN, "")]) == WARN
+
+
+def test_plugin_checks(tmp_path: Path) -> None:
+    from dumbledore.health import check_plugins
+    from dumbledore.plugins.state import PluginState, sha256_of
+
+    s = settings(tmp_path, plugins_dir=tmp_path / "plugins")
+    assert check_plugins(s) == []  # nothing enabled, nothing to report
+    (tmp_path / "plugins").mkdir()
+    path = tmp_path / "plugins" / "demo.py"
+    path.write_text('NAME = "demo"\n')
+    PluginState(s.data_dir).enable("demo", sha256_of(path))
+    assert [c.status for c in check_plugins(s)] == [OK]
+    path.write_text('NAME = "demo"\n# edited\n')
+    (changed,) = check_plugins(s)
+    assert changed.status == WARN and "plugin enable demo" in changed.hint
+    PluginState(s.data_dir).path.write_text("{broken")
+    assert check_plugins(s)[0].status == WARN

@@ -194,6 +194,34 @@ def check_extras(
     return checks
 
 
+def check_plugins(settings: Settings) -> list[Check]:
+    """Enabled plugins whose file was edited or removed are skipped; say so."""
+    from dumbledore.plugins.state import PluginError, PluginState
+
+    try:
+        state = PluginState(settings.data_dir)
+        names = sorted(state.load())
+    except (OSError, PluginError) as exc:
+        return [Check("Plugins", WARN, f"could not read the plugin list: {exc}")]
+    if not names:
+        return []
+    checks = []
+    for name in names:
+        status = state.status(settings.plugin_folder, name)
+        if status == "enabled":
+            checks.append(Check(f"Plugin {name}", OK, "enabled"))
+        else:
+            checks.append(
+                Check(
+                    f"Plugin {name}",
+                    WARN,
+                    "edited or missing since you enabled it, so it is not loaded",
+                    f"dumbledore plugin show {name}  (then: dumbledore plugin enable {name})",
+                )
+            )
+    return checks
+
+
 def local_checks(settings: Settings, home: Path | None = None) -> list[Check]:
     """Everything that does not need Ollama to be running."""
     return [
@@ -203,6 +231,7 @@ def local_checks(settings: Settings, home: Path | None = None) -> list[Check]:
         check_shell_hook(home or Path.home()),
         check_notifications(),
         *check_extras(settings),
+        *check_plugins(settings),
     ]
 
 
