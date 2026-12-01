@@ -41,6 +41,11 @@ class Tool(ABC, Generic[ArgsT]):
         _ = args
         return None
 
+    def warning(self, args: ArgsT) -> str | None:
+        """Extra text shown next to the approval prompt."""
+        _ = args
+        return None
+
     def schema(self) -> dict[str, Any]:
         return {
             "name": self.name,

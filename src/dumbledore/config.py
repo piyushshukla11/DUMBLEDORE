@@ -39,6 +39,9 @@ class Settings(BaseModel):
     auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
     screen_capture: bool = False
+    desktop_control: bool = False
+    desktop_max_actions: int = Field(default=20, ge=1, le=200)
+    desktop_countdown: float = Field(default=3.0, ge=0, le=30)
     vision_model: str = DEFAULT_VISION_MODEL
     context_tokens: int = Field(default=6000, ge=500)
 
@@ -99,6 +102,9 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
+        "DUMBLEDORE_DESKTOP_CONTROL": "desktop_control",
+        "DUMBLEDORE_DESKTOP_MAX_ACTIONS": "desktop_max_actions",
+        "DUMBLEDORE_DESKTOP_COUNTDOWN": "desktop_countdown",
     }
     for env_key, field_name in env_map.items():
         env_val = os.environ.get(env_key)
