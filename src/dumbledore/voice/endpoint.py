@@ -33,6 +33,7 @@ class Endpointer:
     min_speech_ms: int = 160
     calibrate_frames: int = 4
     min_threshold_db: float = -45.0
+    max_threshold_db: float = -25.0
     pre_roll_frames: int = 3
     phase: Phase = Phase.WAITING
     outcome: Outcome | None = None
@@ -48,7 +49,10 @@ class Endpointer:
         if not self._floor_samples:
             return self.min_threshold_db
         floor = sorted(self._floor_samples)[len(self._floor_samples) // 2]
-        return max(self.min_threshold_db, floor + self.margin_db)
+        # Clamped, so a loud first word can never make the room look too noisy to hear.
+        return min(
+            self.max_threshold_db, max(self.min_threshold_db, floor + self.margin_db)
+        )
 
     def audio(self) -> bytes:
         return b"".join(self._audio)
@@ -61,8 +65,11 @@ class Endpointer:
         self._elapsed_ms += step
         level = rms_db(frame)
 
-        if len(self._floor_samples) < self.calibrate_frames:
-            # Treat the very first frames as background noise.
+        if (
+            len(self._floor_samples) < self.calibrate_frames
+            and level <= self.max_threshold_db
+        ):
+            # Treat the first quiet frames as background noise.
             self._floor_samples.append(level)
             self._remember(frame)
             return self._check_limits()

@@ -78,3 +78,16 @@ def test_done_endpointer_ignores_more_frames() -> None:
     for f in split_frames(silence(500)):
         ep.feed(f)
     assert ep.phase == Phase.DONE and ep.feed(b"\x01" * FRAME_BYTES) is True
+
+
+def test_speaking_right_away_still_works() -> None:
+    # nobody leaves a pause for calibration after the wake word
+    audio, outcome = run(tone(900) + noise(1500))
+    assert outcome == Outcome.SPEECH and len(audio) >= 900 * 32
+
+
+def test_threshold_is_clamped() -> None:
+    loud = Endpointer()
+    for f in split_frames(noise(500, 12000)):
+        loud.feed(f)
+    assert loud.threshold_db <= -25.0
