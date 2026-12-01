@@ -1,6 +1,6 @@
 [project]
 name = "dumbledore"
-version = "0.0.1"
+dynamic = ["version"]
 description = "Local-first, open-source AI assistant for developers"
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,6 +21,7 @@ dependencies = ["pydantic>=2", "httpx", "rich", "typer", "dateparser>=1.2"]
 
 [project.urls]
 Repository = "https://github.com/piyushshukla11/DUMBLEDORE"
+Changelog = "https://github.com/piyushshukla11/DUMBLEDORE/releases"
 Issues = "https://github.com/piyushshukla11/DUMBLEDORE/issues"
 
 [project.optional-dependencies]
@@ -33,6 +34,9 @@ dumbledore = "dumbledore.cli:app"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "dumbledore.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

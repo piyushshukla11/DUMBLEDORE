@@ -4,7 +4,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # One pull request per week instead of one per package.
+    groups:
+      python-dependencies:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
