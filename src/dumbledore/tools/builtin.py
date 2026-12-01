@@ -24,6 +24,7 @@ from dumbledore.tools.git import (
 )
 from dumbledore.tools.logs import AnalyzeLogTool
 from dumbledore.tools.paths import PathAccessError, validate_path
+from dumbledore.tools.reminders import AddReminderTool, ListRemindersTool
 from dumbledore.tools.summarize import SummarizeTool
 
 MAX_COMMAND_OUTPUT_CHARS = 20_000
@@ -245,6 +246,8 @@ def register_builtin_tools(
     if data_dir is not None:
         registry.register(WriteFileTool(roots, data_dir))
         registry.register(MoveFileTool(roots, data_dir))
+        registry.register(AddReminderTool(data_dir))
+        registry.register(ListRemindersTool(data_dir))
     registry.register(GitStatusTool(roots))
     registry.register(GitDiffTool(roots))
     registry.register(GitLogTool(roots))

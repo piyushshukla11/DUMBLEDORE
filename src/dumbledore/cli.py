@@ -26,12 +26,15 @@ from dumbledore.llm import (
     LLMError,
     LLMTimeoutError,
 )
+from dumbledore.reminders.parse import extract_commitment, parse_when
+from dumbledore.reminders.scheduler import check_due, watch
 from dumbledore.retrieval.indexer import index_directory
 from dumbledore.retrieval.search import ollama_embed_texts, search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import classify
 from dumbledore.shell import get_hook_script
 from dumbledore.store.action_log import ActionLog, parse_since
+from dumbledore.store.commitments import CommitmentStore
 from dumbledore.tools.base import Tool, ToolRegistry
 from dumbledore.tools.builtin import register_builtin_tools
 from dumbledore.tools.files import UndoError, undo_action
@@ -52,6 +55,7 @@ from dumbledore.tools.logs import (
     render_analysis,
 )
 from dumbledore.tools.paths import PathAccessError
+from dumbledore.tools.reminders import format_due
 from dumbledore.tools.summarize import read_text_for_summary, summarize_text
 
 app = typer.Typer(
@@ -63,6 +67,8 @@ hook_app = typer.Typer(help="Shell hook integration.")
 app.add_typer(hook_app, name="hook")
 index_app = typer.Typer(help="Manage the local file search index.")
 app.add_typer(index_app, name="index")
+remind_app = typer.Typer(help="Reminders and commitments.", no_args_is_help=True)
+app.add_typer(remind_app, name="remind")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -656,3 +662,164 @@ def logs_cmd(
         console.print(asyncio.run(explain()), markup=False, highlight=False)
     except LLMError as exc:
         console.print(f"(model unavailable: {exc})", markup=False)
+
+
+_SERVICE_UNIT = """[Unit]
+Description=Dumbledore reminders
+
+[Service]
+ExecStart={exe} remind watch
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def _store() -> CommitmentStore:
+    return CommitmentStore(load_settings().data_dir)
+
+
+def _read_when(console: Console, value: str) -> float:
+    due = parse_when(value)
+    if due is None:
+        console.print(f"Could not read {value!r} as a future time.", markup=False)
+        raise typer.Exit(code=1)
+    return due.timestamp()
+
+
+@remind_app.command("add")
+def remind_add(
+    text: Annotated[str, typer.Argument(help="What to remember.")],
+    when: Annotated[str | None, typer.Option(help="e.g. 'tomorrow at 5pm'.")] = None,
+) -> None:
+    """Save a reminder."""
+    console = Console()
+    due_ts = _read_when(console, when) if when else None
+    item_id, created = _store().add(text, due_ts)
+    note = "Saved" if created else "Already saved"
+    console.print(f"{note} #{item_id} ({format_due(due_ts)})", markup=False)
+
+
+@remind_app.command("capture")
+def remind_capture(
+    sentence: Annotated[
+        str, typer.Argument(help="A sentence containing a commitment.")
+    ],
+    yes: Annotated[bool, typer.Option("--yes", help="Save without asking.")] = False,
+) -> None:
+    """Find a commitment in a sentence ("I'll send it by Friday") and offer to save it."""
+    console = Console()
+    found = extract_commitment(sentence)
+    if found is None:
+        console.print("No commitment found in that sentence.")
+        raise typer.Exit(code=1)
+    due_ts = found.due.timestamp() if found.due else None
+    console.print(f"Task: {found.task}\nWhen: {format_due(due_ts)}", markup=False)
+    if not yes and not typer.confirm("Save this?", default=True):
+        return
+    item_id, _ = _store().add(found.task, due_ts, source="capture")
+    console.print(f"Saved #{item_id}", markup=False)
+
+
+@remind_app.command("list")
+def remind_list(
+    all_: Annotated[bool, typer.Option("--all", help="Include done ones.")] = False,
+) -> None:
+    """Show reminders, soonest first."""
+    console = Console()
+    items = _store().list(include_closed=all_)
+    if not items:
+        console.print("No reminders.")
+        return
+    now = datetime.now().timestamp()
+    for item in items:
+        late = (
+            " (overdue)"
+            if item.status == "open" and (item.due_ts or now + 1) < now
+            else ""
+        )
+        console.print(
+            f"#{item.id} [{item.status}] {format_due(item.due_ts)}{late}: {item.text}",
+            markup=False,
+            highlight=False,
+        )
+
+
+def _change(item_id: int, action: str) -> None:
+    store = _store()
+    ok = store.complete(item_id) if action == "done" else store.dismiss(item_id)
+    if not ok:
+        Console().print(f"No open reminder #{item_id}.", markup=False)
+        raise typer.Exit(code=1)
+    Console().print(f"Marked #{item_id} as {action}.", markup=False)
+
+
+@remind_app.command("done")
+def remind_done(item_id: Annotated[int, typer.Argument()]) -> None:
+    """Mark a reminder as done."""
+    _change(item_id, "done")
+
+
+@remind_app.command("dismiss")
+def remind_dismiss(item_id: Annotated[int, typer.Argument()]) -> None:
+    """Drop a reminder without doing it."""
+    _change(item_id, "dismissed")
+
+
+@remind_app.command("snooze")
+def remind_snooze(
+    item_id: Annotated[int, typer.Argument()],
+    until: Annotated[str, typer.Argument(help="e.g. 'in 1 hour' or 'tomorrow'.")],
+) -> None:
+    """Move a reminder to a later time."""
+    console = Console()
+    due_ts = _read_when(console, until)
+    if not _store().snooze(item_id, due_ts):
+        console.print(f"No open reminder #{item_id}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Snoozed #{item_id} to {format_due(due_ts)}.", markup=False)
+
+
+@remind_app.command("check")
+def remind_check() -> None:
+    """Notify about anything due right now (handy for cron)."""
+    console = Console()
+    fired = check_due(
+        _store(), on_due=lambda i: console.print(f"Due: {i.text}", markup=False)
+    )
+    if not fired:
+        console.print("Nothing due.")
+
+
+@remind_app.command("watch")
+def remind_watch(
+    interval: Annotated[
+        float, typer.Option(min=5.0, help="Seconds between checks.")
+    ] = 30.0,
+) -> None:
+    """Keep running and send a notification when a reminder is due."""
+    console = Console()
+    console.print("Watching for due reminders. Press Ctrl+C to stop.")
+    try:
+        watch(
+            _store(),
+            interval=interval,
+            on_due=lambda i: console.print(f"Due: {i.text}", markup=False),
+        )
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+
+
+@remind_app.command("service")
+def remind_service() -> None:
+    """Print a systemd user unit that runs `remind watch` in the background."""
+    import shutil
+
+    exe = shutil.which("dumbledore") or "dumbledore"
+    Console().print(_SERVICE_UNIT.format(exe=exe), markup=False, highlight=False)
+    Console().print(
+        "Save it as ~/.config/systemd/user/dumbledore-remind.service, then run:\n"
+        "  systemctl --user enable --now dumbledore-remind",
+        markup=False,
+    )
