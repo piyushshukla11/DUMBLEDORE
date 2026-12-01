@@ -2,12 +2,26 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development.
+Status: early development (v0.6). Everything runs on your machine: no cloud services, no telemetry.
+
+## Quick start
+
+```bash
+# 1. Install Ollama from https://ollama.com and start it (ollama serve)
+# 2. Install Dumbledore
+pipx install git+https://github.com/piyushshukla11/DUMBLEDORE.git
+# 3. First-run setup: checks your machine, downloads the models, writes a settings file
+dumbledore init
+# 4. Use it
+dumbledore ask "what files are in this folder?"
+```
+
+Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-whisper` for voice (or install with `pip install "dumbledore[voice]"`), and turn on screen or desktop control only if you want them (see below).
 
 ## Features
 
 - `dumbledore ask "<question>"`: ReAct tool-calling loop over local files and shell commands with rich output and explicit approval prompts.
-- `dumbledore doctor`: checks Ollama reachability and model availability.
+- `dumbledore init`: first-run setup. `dumbledore doctor`: checks Ollama, models, folders, the shell hook and optional features, with a fix for each problem.
 - `dumbledore index add <dir>` / `status` / `update` / `remove`: indexes files inside `allowed_roots` into SQLite FTS5 with secret redaction.
 - `dumbledore find "<query>"`: hybrid BM25 + optional Ollama embedding search (silently falls back to keyword-only when embeddings are unavailable).
 - `dumbledore hook print <bash|zsh|fish>`: prints shell hook snippets (and the `dw` output-capture wrapper) for recording command history.
@@ -31,19 +45,21 @@ Status: early development.
 - Python 3.11+
 - [Ollama](https://ollama.com) running locally (default `http://localhost:11434/v1`)
 
-## Install and Quick Start
+## Install for development
 
 ```bash
+git clone https://github.com/piyushshukla11/DUMBLEDORE.git
+cd DUMBLEDORE
 pip install -e ".[dev]"
-ollama pull qwen2.5:7b
-dumbledore doctor
-dumbledore ask "what files are in this directory?"
+dumbledore init
 ```
+
+`dumbledore doctor` re-checks everything at any time: Ollama, models, folders, the shell hook, notifications and optional features.
 
 To enable shell hooks for `dumbledore fix`, add the printed snippet to your shell rc file:
 
 ```bash
-eval "$(dumbledore hook print bash)"
+eval "$(dumbledore hook print bash)"   # or zsh; for fish: dumbledore hook print fish | source
 ```
 
 ## How Safety Works
@@ -129,6 +145,18 @@ ruff format --check .
 ## AI assistance
 
 AI coding tools were used as a tool while building this project. All changes are reviewed, tested and merged by the maintainers.
+
+## Contributing
+
+Issues and pull requests are welcome. Please read the safety rules above first: anything that touches files, commands, the screen or the microphone must stay opt-in, ask before it acts, and keep secrets out of logs.
+
+- Work on a short-lived branch named after the feature, and open a pull request against `main`.
+- `ruff check . && ruff format --check . && pytest` must pass. The tests run offline and need no models.
+- Do not commit secrets, personal data, databases, model files or logs. CI rejects them.
+
+## Security
+
+Please report vulnerabilities privately through GitHub's "Report a vulnerability" button on the Security tab, not as a public issue. Useful details are the command you ran, what you expected, and what happened.
 
 ## License
 
