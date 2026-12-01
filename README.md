@@ -87,6 +87,10 @@ ruff format --check .
 - [ ] Git helper, log analysis, and undoable action log
 - [ ] Commitment capture and reminders
 
+## AI assistance
+
+AI coding tools were used as a tool while building this project. All changes are reviewed, tested and merged by the maintainers.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
