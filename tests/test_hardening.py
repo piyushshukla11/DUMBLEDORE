@@ -288,3 +288,37 @@ def test_reminder_parsing_stays_fast_on_long_input() -> None:
     extract_commitment("i will " * 700)
     extract_commitment(", " * 2500 + "i will do it tomorrow")
     assert time.perf_counter() - start < 3.0
+
+
+# ---- private files stay private -------------------------------------------------
+
+
+def test_every_store_creates_a_private_data_folder(tmp_path: Path) -> None:
+    import stat
+
+    from dumbledore.env.history import append_history
+    from dumbledore.plugins.state import PluginState
+    from dumbledore.retrieval.store import IndexStore
+    from dumbledore.store.action_log import ActionLog
+    from dumbledore.store.commitments import CommitmentStore
+
+    def mode(path: Path) -> int:
+        return stat.S_IMODE(path.stat().st_mode)
+
+    d1 = tmp_path / "history"
+    append_history(d1, command="ls", exit_code=0, cwd="/tmp")
+    d2 = tmp_path / "index"
+    IndexStore(d2 / "index.db").close()
+    d3 = tmp_path / "log"
+    ActionLog(d3)
+    d4 = tmp_path / "todo"
+    CommitmentStore(d4)
+    d5 = tmp_path / "plugins"
+    PluginState(d5).enable("demo", "0" * 64)
+    for folder in (d1, d2, d3, d4, d5):
+        assert mode(folder) == 0o700, folder
+    assert mode(d1 / "history.jsonl") == 0o600
+    assert mode(d2 / "index.db") == 0o600
+    assert mode(d3 / "actions.db") == 0o600
+    assert mode(d4 / "commitments.db") == 0o600
+    assert mode(d5 / "plugins.json") == 0o600

@@ -31,7 +31,7 @@ def unpack_embedding(blob: bytes) -> array[float]:
 class IndexStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not db_path.exists():
             fd = os.open(db_path, os.O_CREAT | os.O_RDWR, 0o600)
             os.close(fd)
