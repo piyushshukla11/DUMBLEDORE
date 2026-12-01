@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from dumbledore.safety.classifier import SafetyLevel, classify
+from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.paths import PathAccessError, validate_path
 
@@ -110,6 +110,9 @@ class RunCommandTool(Tool[RunCommandArgs]):
     description = "Run a shell command and return its output."
     args_model = RunCommandArgs
     risk = Risk.WRITE
+
+    def assess(self, args: RunCommandArgs) -> Verdict:
+        return classify(args.command)
 
     async def run(self, args: RunCommandArgs) -> ToolResult:
         verdict = classify(args.command)

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from dumbledore.safety.classifier import Verdict
 
 
 class Risk(str, Enum):
@@ -31,6 +34,10 @@ class Tool(ABC, Generic[ArgsT]):
 
     @abstractmethod
     async def run(self, args: ArgsT) -> ToolResult: ...
+
+    def assess(self, args: ArgsT) -> Verdict | None:
+        _ = args
+        return None
 
     def schema(self) -> dict[str, Any]:
         return {

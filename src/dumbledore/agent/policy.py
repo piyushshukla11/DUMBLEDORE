@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from dumbledore.safety.classifier import SafetyLevel, classify
+from dumbledore.safety.classifier import SafetyLevel
 from dumbledore.tools.base import Risk, Tool
 
 
@@ -25,9 +25,8 @@ def decide(
     *,
     auto_run_safe: bool = False,
 ) -> Decision:
-    if tool.name == "run_command":
-        command = getattr(args, "command", "")
-        verdict = classify(str(command))
+    verdict = tool.assess(args)
+    if verdict is not None:
         if verdict.level == SafetyLevel.BLOCK:
             return Decision.DENY
         if verdict.level == SafetyLevel.SAFE and auto_run_safe:
