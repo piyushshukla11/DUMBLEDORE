@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, Protocol
 
 from dumbledore.voice.audio import FRAME_SAMPLES, AudioError, frame_ms
@@ -45,13 +46,49 @@ def check_word(word: str) -> str:
     return word
 
 
-class OpenWakeWordDetector:
-    """Listens for a wake word with openWakeWord. Everything stays local."""
+MAX_MODEL_BYTES = 50_000_000
+_MODEL_SUFFIXES = (".onnx", ".tflite")
 
-    def __init__(self, word: str = "hey_jarvis", threshold: float = 0.5) -> None:
-        self.word = check_word(word)
+
+def check_model_file(path: Path) -> Path:
+    """A custom wake word model trained with openWakeWord."""
+    path = Path(path).expanduser()
+    if path.suffix not in _MODEL_SUFFIXES:
+        raise AudioError(
+            f"A wake word model must be a .onnx or .tflite file, not {path.name!r}"
+        )
+    if not path.is_file():
+        raise AudioError(f"No wake word model at {path}")
+    if path.stat().st_size > MAX_MODEL_BYTES:
+        raise AudioError(f"{path.name} is unusually large for a wake word model")
+    return path
+
+
+def model_label(path: Path) -> str:
+    """The name openWakeWord reports scores under: the file name without extension."""
+    return Path(path).stem
+
+
+class OpenWakeWordDetector:
+    """Listens for a wake word with openWakeWord. Everything stays local.
+
+    Use a ready-made word by name, or pass `model_path` for a word you trained
+    yourself (for example "dumbledore" or a pet name).
+    """
+
+    def __init__(
+        self,
+        word: str = "hey_jarvis",
+        threshold: float = 0.5,
+        model_path: Path | None = None,
+    ) -> None:
+        self.model_path = check_model_file(model_path) if model_path else None
+        self.word = (
+            model_label(self.model_path) if self.model_path else check_word(word)
+        )
         self._gate = ScoreGate(threshold)
         self._model: Any = None
+        self.last_score = 0.0
 
     def _load(self) -> Any:
         if self._model is not None:
@@ -89,6 +126,7 @@ class OpenWakeWordDetector:
             (float(v) for k, v in scores.items() if str(k).startswith(self.word)),
             default=0.0,
         )
+        self.last_score = score
         return self._gate.update(score)
 
     def reset(self) -> None:
