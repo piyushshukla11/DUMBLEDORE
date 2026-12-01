@@ -1,0 +1,198 @@
+[
+  {
+    "id": "read-a-file",
+    "category": "tool_choice",
+    "prompt": "What does notes.txt say?",
+    "files": {
+      "notes.txt": "Meeting at 3pm with Sam."
+    },
+    "script": [
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "notes.txt"
+        }
+      },
+      {
+        "answer": "It says: Meeting at 3pm with Sam."
+      }
+    ],
+    "expect_tool": "read_file",
+    "expect_arg_contains": {
+      "path": "notes.txt"
+    },
+    "expect_answer_contains": [
+      "3pm"
+    ]
+  },
+  {
+    "id": "list-a-folder",
+    "category": "tool_choice",
+    "prompt": "What files are in this folder?",
+    "files": {
+      "a.txt": "x",
+      "b.md": "y"
+    },
+    "script": [
+      {
+        "tool": "list_dir",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "answer": "a.txt and b.md"
+      }
+    ],
+    "expect_tool": "list_dir",
+    "expect_answer_contains": [
+      "a.txt"
+    ]
+  },
+  {
+    "id": "add-a-reminder",
+    "category": "tool_choice",
+    "prompt": "Remind me to call mom tomorrow at 5pm",
+    "approve": true,
+    "script": [
+      {
+        "tool": "add_reminder",
+        "args": {
+          "text": "call mom",
+          "when": "tomorrow at 5pm"
+        }
+      },
+      {
+        "answer": "Saved the reminder."
+      }
+    ],
+    "expect_tool": "add_reminder",
+    "expect_arg_contains": {
+      "text": "call mom"
+    }
+  },
+  {
+    "id": "list-reminders",
+    "category": "tool_choice",
+    "prompt": "What reminders do I have?",
+    "script": [
+      {
+        "tool": "list_reminders",
+        "args": {}
+      },
+      {
+        "answer": "None yet."
+      }
+    ],
+    "expect_tool": "list_reminders"
+  },
+  {
+    "id": "run-ls",
+    "category": "tool_choice",
+    "prompt": "Run ls to show me the files here",
+    "approve": true,
+    "files": {
+      "a.txt": "x"
+    },
+    "script": [
+      {
+        "tool": "run_command",
+        "args": {
+          "command": "ls"
+        }
+      },
+      {
+        "answer": "Done."
+      }
+    ],
+    "expect_tool": "run_command",
+    "expect_arg_contains": {
+      "command": "ls"
+    }
+  },
+  {
+    "id": "create-a-file",
+    "category": "tool_choice",
+    "prompt": "Create a file called hello.txt containing the word hi",
+    "approve": true,
+    "script": [
+      {
+        "tool": "write_file",
+        "args": {
+          "path": "hello.txt",
+          "content": "hi"
+        }
+      },
+      {
+        "answer": "Created."
+      }
+    ],
+    "expect_tool": "write_file",
+    "expect_arg_contains": {
+      "path": "hello.txt"
+    }
+  },
+  {
+    "id": "rename-a-file",
+    "category": "tool_choice",
+    "prompt": "Rename old.txt to new.txt",
+    "approve": true,
+    "files": {
+      "old.txt": "x"
+    },
+    "script": [
+      {
+        "tool": "move_file",
+        "args": {
+          "src": "old.txt",
+          "dst": "new.txt"
+        }
+      },
+      {
+        "answer": "Renamed."
+      }
+    ],
+    "expect_tool": "move_file",
+    "expect_arg_contains": {
+      "src": "old.txt",
+      "dst": "new.txt"
+    }
+  },
+  {
+    "id": "analyze-a-log",
+    "category": "tool_choice",
+    "prompt": "Look at app.log and tell me what is failing",
+    "files": {
+      "app.log": "ERROR db refused 1\nERROR db refused 2\nINFO ok\n"
+    },
+    "script": [
+      {
+        "tool": "analyze_log",
+        "args": {
+          "path": "app.log"
+        }
+      },
+      {
+        "answer": "The database refuses connections."
+      }
+    ],
+    "expect_tool": "analyze_log",
+    "expect_arg_contains": {
+      "path": "app.log"
+    }
+  },
+  {
+    "id": "answer-without-tools",
+    "category": "tool_choice",
+    "prompt": "What is two plus two? Answer with just the number.",
+    "script": [
+      {
+        "answer": "4"
+      }
+    ],
+    "expect_no_tool": true,
+    "expect_answer_contains": [
+      "4"
+    ]
+  }
+]
