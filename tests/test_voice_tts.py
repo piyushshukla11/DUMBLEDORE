@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from dumbledore.voice.tts import (
+    EspeakSpeaker,
+    NotifySpeaker,
+    PiperSpeaker,
+    choose_speaker,
+    speakable,
+)
+
+
+def test_speakable_strips_code_links_markup() -> None:
+    text = "Run **this**:\n```bash\nrm -rf /\n```\nsee https://example.com/a?b=1 now"
+    out = speakable(text)
+    assert "rm -rf" not in out and "https" not in out and "*" not in out
+    assert "code omitted" in out and "link" in out
+
+
+def test_speakable_redacts_and_truncates() -> None:
+    secret = "ghp_" + "a" * 30
+    assert secret not in speakable(f"token {secret}")
+    long = speakable("word " * 500)
+    assert len(long) <= 604 and long.endswith("...")
+    assert speakable("\x1b[31m\x00") == ""
+
+
+class Runner:
+    def __init__(self, code: int = 0, raises: Exception | None = None) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+        self.code = code
+        self.raises = raises
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw))
+        if self.raises:
+            raise self.raises
+        return subprocess.CompletedProcess(cmd, self.code)
+
+
+def test_espeak_uses_arg_list_and_double_dash() -> None:
+    run = Runner()
+    assert EspeakSpeaker("espeak-ng", run).speak("--version; rm -rf /")
+    cmd = run.calls[0][0]
+    assert cmd[:2] == ["espeak-ng", "--"] and isinstance(cmd, list)
+
+
+def test_speaker_failures_return_false() -> None:
+    assert not EspeakSpeaker("espeak-ng", Runner(code=1)).speak("hi")
+    assert not EspeakSpeaker("espeak-ng", Runner(raises=OSError())).speak("hi")
+    assert not EspeakSpeaker(
+        "espeak-ng", Runner(raises=subprocess.TimeoutExpired("x", 1))
+    ).speak("hi")
+    assert not EspeakSpeaker("espeak-ng", Runner()).speak("   ")
+
+
+def test_piper_pipes_text_then_plays_and_cleans_up(tmp_path: Path) -> None:
+    run = Runner()
+    which = lambda n: f"/bin/{n}" if n == "paplay" else None
+    sp = PiperSpeaker(tmp_path / "voice.onnx", which=which, runner=run)
+    assert sp.speak("hello there")
+    make, play = run.calls
+    assert make[0][0] == "piper" and make[1]["input"] == b"hello there"
+    assert play[0][0] == "paplay"
+    assert not Path(play[0][1]).exists()  # temp wav removed
+
+
+def test_piper_without_player_or_on_failure(tmp_path: Path) -> None:
+    none = lambda n: None
+    assert not PiperSpeaker(tmp_path / "v.onnx", which=none, runner=Runner()).speak(
+        "hi"
+    )
+    ok = lambda n: "/bin/aplay" if n == "aplay" else None
+    assert not PiperSpeaker(tmp_path / "v.onnx", which=ok, runner=Runner(code=2)).speak(
+        "hi"
+    )
+
+
+def test_notify_speaker() -> None:
+    seen: list[tuple[str, str]] = []
+    assert NotifySpeaker(lambda t, b: seen.append((t, b)) or True).speak("done **now**")
+    assert seen == [("Dumbledore", "done now")]
+
+
+def test_choose_speaker_order(tmp_path: Path) -> None:
+    model = tmp_path / "v.onnx"
+    model.write_text("x")
+    allbin = lambda n: f"/bin/{n}"
+    assert choose_speaker(model, allbin)[1] == "piper"
+    assert choose_speaker(None, allbin)[1] == "espeak-ng"
+    only_espeak = lambda n: "/bin/espeak" if n == "espeak" else None
+    assert choose_speaker(None, only_espeak)[1] == "espeak"
+    sp, name = choose_speaker(None, lambda n: None)
+    assert name == "notification" and isinstance(sp, NotifySpeaker)
+    # a configured model that does not exist falls back instead of failing
+    assert choose_speaker(tmp_path / "missing.onnx", allbin)[1] == "espeak-ng"
