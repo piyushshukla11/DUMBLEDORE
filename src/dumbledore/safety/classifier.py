@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from dumbledore.tools.paths import is_sensitive_path
+from dumbledore.tools.paths import expand_user, is_sensitive_path
 
 
 class SafetyLevel(str, Enum):
@@ -514,7 +514,7 @@ def _unwrap_iteratively(tokens: list[str]) -> tuple[list[str], str | None, list[
 
 
 def _is_system_secret_or_pseudo_path(raw: str) -> bool:
-    expanded = Path(raw).expanduser()
+    expanded = expand_user(raw)
     try:
         resolved = expanded.resolve()
     except OSError:
@@ -549,7 +549,7 @@ def _outside_allowed_roots(
     if not allowed_roots:
         return True
     try:
-        candidate = Path(raw).expanduser()
+        candidate = expand_user(raw)
         if cwd is not None and not candidate.is_absolute():
             candidate = (
                 cwd / candidate
@@ -557,7 +557,7 @@ def _outside_allowed_roots(
         resolved = candidate.resolve()
     except OSError:
         return True
-    resolved_roots = [r.expanduser().resolve() for r in allowed_roots]
+    resolved_roots = [expand_user(r).resolve() for r in allowed_roots]
     return not any(resolved.is_relative_to(root) for root in resolved_roots)
 
 
@@ -945,6 +945,13 @@ def classify(
     allowed_roots: Sequence[Path] | None = None,
     cwd: Path | None = None,
 ) -> Verdict:
-    return _classify_command_internal(
-        command, depth=0, allowed_roots=allowed_roots, cwd=cwd
-    )
+    try:
+        return _classify_command_internal(
+            command, depth=0, allowed_roots=allowed_roots, cwd=cwd
+        )
+    except (RuntimeError, ValueError, OSError, RecursionError) as exc:
+        # If the checker itself fails, the command is not verified: ask the user.
+        return Verdict(
+            level=SafetyLevel.ASK,
+            reasons=[f"Could not verify this command ({type(exc).__name__})"],
+        )

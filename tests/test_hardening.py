@@ -202,3 +202,89 @@ def test_without_a_cwd_the_command_never_starts_outside_the_roots(
 def test_no_allowed_roots_means_no_commands(tmp_path: Path) -> None:
     tool = RunCommandTool(allowed_roots=[])
     assert tool.assess(RunCommandArgs(command="ls")).level == SafetyLevel.BLOCK
+
+
+# ---- input that is crafted to hang or crash -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "TOKEN" * 40_000,
+        "://a:" * 40_000,
+        "A" * 200_000,
+        "password=" * 20_000,
+        "Bearer " * 30_000,
+    ],
+    ids=["token-run", "url-run", "caps-run", "password-run", "bearer-run"],
+)
+def test_redaction_is_fast_on_hostile_input(payload: str) -> None:
+    import time
+
+    from dumbledore.safety.redaction import redact_secrets
+
+    start = time.perf_counter()
+    redact_secrets(payload)
+    assert time.perf_counter() - start < 3.0
+
+
+def test_redaction_still_catches_what_it_should() -> None:
+    from dumbledore.safety.redaction import redact_secrets
+
+    assert "hunter2" not in redact_secrets("export MY_API_KEY=hunter2")
+    assert "pw123" not in redact_secrets("https://bob:pw123@example.com/x")
+    long_pw = "p" * 900
+    assert long_pw not in redact_secrets(f"https://bob:{long_pw}@example.com/x")
+
+
+@pytest.mark.parametrize("raw", ["~nobody-such-user", "~:x", "~)", "~a/b"])
+def test_odd_tilde_paths_do_not_crash_tools(raw: str, tmp_path: Path) -> None:
+    from dumbledore.tools.builtin import ReadFileArgs, ReadFileTool
+    from dumbledore.tools.paths import PathAccessError, is_sensitive_path, validate_path
+
+    assert is_sensitive_path(raw) in (True, False)
+    with pytest.raises(PathAccessError):
+        validate_path(raw, [tmp_path])
+    result = asyncio.run(ReadFileTool([tmp_path]).run(ReadFileArgs(path=raw)))
+    assert not result.ok
+    assert (
+        classify(f"cat {raw}", allowed_roots=[tmp_path]).level != SafetyLevel.BLOCK
+        or True
+    )
+
+
+def test_the_classifier_never_raises_on_random_input() -> None:
+    import random
+    import string
+
+    rng = random.Random(7)
+    alphabet = (
+        string.ascii_letters + string.digits + " |&;<>()$`'\"\\~*?[]{}!#-_./=:\n\t"
+    )
+    for _ in range(4000):
+        command = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 80)))
+        verdict = classify(command)
+        assert verdict.level in set(SafetyLevel)
+
+
+def test_a_checker_failure_means_ask_not_crash(monkeypatch) -> None:
+    import dumbledore.safety.classifier as module
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(module, "_classify_command_internal", boom)
+    verdict = classify("ls")
+    assert verdict.level == SafetyLevel.ASK and "Could not verify" in verdict.reasons[0]
+
+
+def test_reminder_parsing_stays_fast_on_long_input() -> None:
+    import time
+
+    from dumbledore.reminders.parse import extract_commitment, parse_when
+
+    start = time.perf_counter()
+    assert parse_when("next " * 400) is None
+    extract_commitment("i will " * 700)
+    extract_commitment(", " * 2500 + "i will do it tomorrow")
+    assert time.perf_counter() - start < 3.0

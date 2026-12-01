@@ -18,7 +18,9 @@ def format_due(ts: float | None) -> str:
 
 class AddReminderArgs(BaseModel):
     text: str = Field(..., min_length=1, max_length=500)
-    when: str | None = Field(default=None, description="e.g. 'tomorrow at 5pm'")
+    when: str | None = Field(
+        default=None, max_length=80, description="e.g. 'tomorrow at 5pm'"
+    )
 
 
 class AddReminderTool(Tool[AddReminderArgs]):

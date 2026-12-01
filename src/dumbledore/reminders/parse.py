@@ -7,6 +7,8 @@ from datetime import datetime, time, timedelta
 import dateparser
 
 DEFAULT_HOUR = 9
+MAX_WHEN_CHARS = 80
+MAX_SENTENCE_CHARS = 1000
 
 _EXPLICIT_TIME_RE = re.compile(
     r"\b(\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}|noon|midnight|morning|afternoon|"
@@ -55,7 +57,8 @@ def parse_when(text: str, now: datetime | None = None) -> datetime | None:
     """Turn a phrase such as 'tomorrow at 5pm' into a future local datetime."""
     now = now or datetime.now().astimezone()
     cleaned = text.strip().strip(".,")
-    if not cleaned or not any(ch.isalpha() for ch in cleaned):
+    # No real date phrase is this long, and the parser slows down badly on long input.
+    if len(cleaned) > MAX_WHEN_CHARS or not any(ch.isalpha() for ch in cleaned):
         return None  # a bare number is too ambiguous to trust
     settings = {
         "PREFER_DATES_FROM": "future",
@@ -93,7 +96,8 @@ def _split_task_and_when(rest: str, now: datetime) -> tuple[str, datetime | None
 def extract_commitment(text: str, now: datetime | None = None) -> Candidate | None:
     """Find a commitment in a sentence, using fixed patterns only."""
     now = now or datetime.now().astimezone()
-    match = _TRIGGER_RE.search(text.strip())
+    text = text.strip()[:MAX_SENTENCE_CHARS]
+    match = _TRIGGER_RE.search(text)
     if match is None:
         return None
     trigger = re.sub(r"\s+", " ", match.group("trigger").lower())

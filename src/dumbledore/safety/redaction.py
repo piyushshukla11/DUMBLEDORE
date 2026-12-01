@@ -13,10 +13,10 @@ _INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED]"),
     (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
     (re.compile(r"xox[abprs]-[\w-]+"), "[REDACTED]"),
-    (re.compile(r"(://[^:/@\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (re.compile(r"(://[^:/@\s]{1,100}:)[^@\s]{1,1000}(@)"), r"\1[REDACTED]\2"),
     (
         re.compile(
-            r"(\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIAL)[A-Z0-9_]*=)[^\s'\"]+",
+            r"(\b[A-Z0-9_]{0,60}(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIAL)[A-Z0-9_]{0,60}=)[^\s'\"]+",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
