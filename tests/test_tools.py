@@ -128,10 +128,9 @@ def test_run_command_success_failure_timeout_and_hook(tmp_path: Path) -> None:
     assert timeout_res.ok is False
     assert "timed out" in (timeout_res.error or "")
 
-    hooked = RunCommandTool(safety_hook=lambda cmd: "forbidden" if "rm" in cmd else None)
-    blocked = asyncio.run(hooked.run(RunCommandArgs(command="rm -rf /tmp/x")))
+    blocked = asyncio.run(RunCommandTool().run(RunCommandArgs(command="rm -rf /")))
     assert blocked.ok is False
-    assert "safety hook" in (blocked.error or "")
+    assert "safety classifier" in (blocked.error or "")
 
 
 def test_run_command_timeout_kills_process_group(tmp_path: Path) -> None:

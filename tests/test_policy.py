@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from dumbledore.agent.policy import Decision, check_permission, decide
 from dumbledore.tools.base import Risk, Tool, ToolResult
+from dumbledore.tools.builtin import RunCommandArgs, RunCommandTool
 
 
 class _Args(BaseModel):
@@ -65,3 +66,11 @@ def test_check_permission_with_callback() -> None:
     # Without an approval callback, ask decisions fail closed.
     decision, ok = asyncio.run(check_permission(_make_tool(Risk.WRITE), args))
     assert (decision, ok) == (Decision.ASK, False)
+
+
+def test_run_command_policy_uses_classifier() -> None:
+    tool = RunCommandTool()
+    assert decide(tool, RunCommandArgs(command="rm -rf /")) == Decision.DENY
+    assert decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=False) == Decision.ASK
+    assert decide(tool, RunCommandArgs(command="ls -la"), auto_run_safe=True) == Decision.ALLOW
+    assert decide(tool, RunCommandArgs(command="rm -rf build"), auto_run_safe=True) == Decision.ASK

@@ -139,6 +139,7 @@ async def run_agent(
     approve: ApprovalCallback | None = None,
     on_event: EventCallback | None = None,
     max_steps: int = 6,
+    auto_run_safe: bool = False,
 ) -> AgentResult:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
@@ -194,6 +195,7 @@ async def run_agent(
             tool,
             validated_args,
             approve=approve,
+            auto_run_safe=auto_run_safe,
         )
 
         if not approved:
