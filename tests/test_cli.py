@@ -143,6 +143,10 @@ def test_ask_shows_tool_events_and_command_approval(
         )
 
     monkeypatch.setattr(
+        "dumbledore.cli.load_settings",
+        lambda: Settings(allowed_roots=[tmp_path]),
+    )
+    monkeypatch.setattr(
         "dumbledore.cli._make_client",
         lambda settings: LLMClient(
             base_url=settings.base_url,

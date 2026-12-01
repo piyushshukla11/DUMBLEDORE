@@ -39,8 +39,8 @@ class FakeLLM:
         return self._responses.pop(0)
 
 
-def _registry() -> ToolRegistry:
-    return register_builtin_tools(ToolRegistry())
+def _registry(allowed_roots: list[Path] | None = None) -> ToolRegistry:
+    return register_builtin_tools(ToolRegistry(), allowed_roots=allowed_roots)
 
 
 def test_agent_success_path_with_tool_call(tmp_path: Path) -> None:
@@ -55,7 +55,11 @@ def test_agent_success_path_with_tool_call(tmp_path: Path) -> None:
     )
 
     result = asyncio.run(
-        run_agent("what is in hello.txt?", llm=llm, registry=_registry())
+        run_agent(
+            "what is in hello.txt?",
+            llm=llm,
+            registry=_registry(allowed_roots=[tmp_path]),
+        )
     )
     assert result.ok is True
     assert result.answer == "The file says: from disk"
@@ -108,7 +112,12 @@ def test_agent_step_cap_reached(tmp_path: Path) -> None:
     )
 
     result = asyncio.run(
-        run_agent("loop", llm=llm, registry=_registry(), max_steps=2)
+        run_agent(
+            "loop",
+            llm=llm,
+            registry=_registry(allowed_roots=[tmp_path]),
+            max_steps=2,
+        )
     )
     assert result.ok is False
     assert result.steps == 2

@@ -62,7 +62,7 @@ def test_read_file_tool(tmp_path: Path) -> None:
     sample = tmp_path / "note.txt"
     sample.write_text("hello world", encoding="utf-8")
 
-    tool = ReadFileTool()
+    tool = ReadFileTool(allowed_roots=[tmp_path])
     res = asyncio.run(tool.run(ReadFileArgs(path=str(sample))))
     assert res.ok is True
     assert res.output == "hello world"
@@ -85,7 +85,7 @@ def test_list_dir_tool(tmp_path: Path) -> None:
     (tmp_path / "b.txt").write_text("b", encoding="utf-8")
     (tmp_path / "a_dir").mkdir()
 
-    tool = ListDirTool()
+    tool = ListDirTool(allowed_roots=[tmp_path])
     res = asyncio.run(tool.run(ListDirArgs(path=str(tmp_path))))
     assert res.ok is True
     assert res.output == "a_dir/\nb.txt"

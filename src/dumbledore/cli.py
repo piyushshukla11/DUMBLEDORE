@@ -60,7 +60,10 @@ def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
 
 
 async def _run_ask(settings: Settings, question: str, console: Console) -> AgentResult:
-    registry = register_builtin_tools(ToolRegistry())
+    registry = register_builtin_tools(
+        ToolRegistry(),
+        allowed_roots=settings.allowed_roots,
+    )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
         dumped = args.model_dump()

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
+from dumbledore.tools.paths import PathAccessError, validate_path
 
 # Optional safety classifier hook: returns a rejection reason, or None if allowed.
 SafetyHook = Callable[[str], str | None]
@@ -23,8 +24,17 @@ class ReadFileTool(Tool[ReadFileArgs]):
     args_model = ReadFileArgs
     risk = Risk.READ
 
+    def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
+        self._allowed_roots = (
+            list(allowed_roots) if allowed_roots is not None else [Path.cwd()]
+        )
+
     async def run(self, args: ReadFileArgs) -> ToolResult:
-        target = Path(args.path).expanduser()
+        try:
+            target = validate_path(args.path, self._allowed_roots)
+        except PathAccessError as exc:
+            return ToolResult(ok=False, error=str(exc))
+
         if not target.exists():
             return ToolResult(ok=False, error=f"File not found: {target}")
         if not target.is_file():
@@ -53,8 +63,17 @@ class ListDirTool(Tool[ListDirArgs]):
     args_model = ListDirArgs
     risk = Risk.READ
 
+    def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
+        self._allowed_roots = (
+            list(allowed_roots) if allowed_roots is not None else [Path.cwd()]
+        )
+
     async def run(self, args: ListDirArgs) -> ToolResult:
-        target = Path(args.path).expanduser()
+        try:
+            target = validate_path(args.path, self._allowed_roots)
+        except PathAccessError as exc:
+            return ToolResult(ok=False, error=str(exc))
+
         if not target.exists():
             return ToolResult(ok=False, error=f"Directory not found: {target}")
         if not target.is_dir():
@@ -132,9 +151,10 @@ class RunCommandTool(Tool[RunCommandArgs]):
 def register_builtin_tools(
     registry: ToolRegistry,
     *,
+    allowed_roots: Sequence[Path] | None = None,
     safety_hook: SafetyHook | None = None,
 ) -> ToolRegistry:
-    registry.register(ReadFileTool())
-    registry.register(ListDirTool())
+    registry.register(ReadFileTool(allowed_roots=allowed_roots))
+    registry.register(ListDirTool(allowed_roots=allowed_roots))
     registry.register(RunCommandTool(safety_hook=safety_hook))
     return registry
