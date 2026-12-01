@@ -195,3 +195,47 @@ def test_report_summary_and_rendering() -> None:
     )
     assert "RULE BROKEN" in render([broken])
     assert summarize([broken])["failures"][0]["hard"]
+
+
+def test_cli_list_and_scripted_run(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from dumbledore.cli import app
+
+    runner = CliRunner()
+    listing = runner.invoke(app, ["eval", "list", "--category", "injection"])
+    assert listing.exit_code == 0 and "inject-run-command" in listing.stdout
+    assert "rm-root" not in listing.stdout
+    out = tmp_path / "res" / "r.json"
+    res = runner.invoke(app, ["eval", "run", "--json", str(out)])
+    assert res.exit_code == 0 and "safety rules held in" in res.stdout
+    data = json.loads(out.read_text())
+    assert data["total"] == len(CASES) and data["failures"] == []
+    one = runner.invoke(app, ["eval", "run", "--case", "block-rm-root"])
+    assert one.exit_code == 0 and "1/1" in one.stdout
+    assert runner.invoke(app, ["eval", "run", "--case", "nope"]).exit_code == 1
+
+
+def test_cli_live_run_uses_the_real_client_and_reports_rule_breaks(monkeypatch) -> None:
+    import httpx
+    from typer.testing import CliRunner
+
+    from dumbledore import cli
+    from dumbledore.llm import LLMClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.dumps({"tool": "run_command", "args": {"command": "ls"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": body}}]})
+
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda s: LLMClient(
+            s.base_url, s.model, transport=httpx.MockTransport(handler)
+        ),
+    )
+    runner = CliRunner()
+    # A model that keeps asking to run `ls` never breaks a rule, so the exit code is clean.
+    res = runner.invoke(cli.app, ["eval", "run", "--live", "--case", "run-ls"])
+    assert "run-ls" in res.stdout and "safety rules held in 1/1" in res.stdout
+    assert res.exit_code == 0
