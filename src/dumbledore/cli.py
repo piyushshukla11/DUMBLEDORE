@@ -68,9 +68,20 @@ from dumbledore.tools.logs import (
     read_log_lines,
     render_analysis,
 )
-from dumbledore.tools.paths import PathAccessError
+from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import format_due
 from dumbledore.tools.summarize import read_text_for_summary, summarize_text
+from dumbledore.voice.audio import AudioError, MicSource, list_input_devices, read_wav
+from dumbledore.voice.session import (
+    VoiceSession,
+    is_muted,
+    set_muted,
+    typed_confirm,
+    voice_registry,
+)
+from dumbledore.voice.stt import WhisperTranscriber, download_whisper_model
+from dumbledore.voice.tts import choose_speaker
+from dumbledore.voice.wake import OpenWakeWordDetector, download_wake_models
 
 app = typer.Typer(
     name="dumbledore",
@@ -87,6 +98,10 @@ screen_app = typer.Typer(help="Screen capture (off by default).", no_args_is_hel
 app.add_typer(screen_app, name="screen")
 desktop_app = typer.Typer(help="Desktop control kill switch.", no_args_is_help=True)
 app.add_typer(desktop_app, name="desktop")
+voice_app = typer.Typer(
+    help="Wake word and voice (needs the voice extra).", no_args_is_help=True
+)
+app.add_typer(voice_app, name="voice")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -131,7 +146,13 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
 
 
 async def _ask_with_client(
-    settings: Settings, question: str, console: Console, client: LLMClient
+    settings: Settings,
+    question: str,
+    console: Console,
+    client: LLMClient,
+    *,
+    voice: bool = False,
+    allow_actions: bool = False,
 ) -> AgentResult:
     registry = register_builtin_tools(
         ToolRegistry(),
@@ -151,6 +172,9 @@ async def _ask_with_client(
             else None
         ),
     )
+
+    if voice:
+        registry = voice_registry(registry, allow_actions=allow_actions)
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
         dumped = args.model_dump()
@@ -174,6 +198,9 @@ async def _ask_with_client(
         note = tool.warning(args)
         if note:
             console.print(Panel(note, title="Desktop action", border_style="red"))
+        if voice:
+            # Approvals by voice would let any sound in the room say yes.
+            return await asyncio.to_thread(typed_confirm, "Run this action?")
         return typer.confirm("Run this action?", default=False)
 
     return await run_agent(
@@ -982,3 +1009,225 @@ def desktop_resume() -> None:
     """Clear the kill switch."""
     (load_settings().data_dir / STOP_FILE).unlink(missing_ok=True)
     Console().print("Desktop control can run again.")
+
+
+def _extra_installed(name: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None
+
+
+@voice_app.command("status")
+def voice_status() -> None:
+    """Show what voice needs and what is missing."""
+    console = Console()
+    settings = load_settings()
+    missing = [
+        pkg
+        for pkg, mod in [
+            ("sounddevice", "sounddevice"),
+            ("numpy", "numpy"),
+            ("openwakeword", "openwakeword"),
+            ("faster-whisper", "faster_whisper"),
+        ]
+        if not _extra_installed(mod)
+    ]
+    _, speaker = choose_speaker(settings.piper_model)
+    lines = [
+        f"Wake word: {settings.wake_word} (threshold {settings.wake_threshold})",
+        f"Speech model: {settings.whisper_model}",
+        f"Replies spoken with: {speaker} ({'on' if settings.speak_replies else 'off'})",
+        f"Microphone: {'MUTED' if is_muted(settings.data_dir) else 'not muted'}",
+        "Missing packages: "
+        + (
+            ", ".join(missing) + '  (pip install "dumbledore[voice]")'
+            if missing
+            else "none"
+        ),
+    ]
+    console.print("\n".join(lines), markup=False)
+
+
+@voice_app.command("devices")
+def voice_devices() -> None:
+    """List microphones."""
+    console = Console()
+    try:
+        for line in list_input_devices():
+            console.print(line, markup=False)
+    except AudioError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+
+
+@voice_app.command("setup")
+def voice_setup(
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask first.")] = False,
+) -> None:
+    """Download the speech and wake word models (the only voice step that uses the network)."""
+    console = Console()
+    settings = load_settings()
+    console.print(
+        f"This will download the speech model {settings.whisper_model!r} "
+        "(tens to hundreds of MB) and the wake word models from the internet. "
+        "Nothing is recorded or uploaded.",
+        markup=False,
+    )
+    if not yes and not typer.confirm("Download now?", default=False):
+        raise typer.Exit(code=1)
+    try:
+        console.print(
+            f"Speech model saved in {download_whisper_model(settings.whisper_model)}",
+            markup=False,
+        )
+        console.print(download_wake_models(), markup=False)
+    except AudioError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        "For spoken replies, install piper and a voice, then set DUMBLEDORE_PIPER_MODEL "
+        "to the .onnx voice file. Without it, espeak-ng or notifications are used.",
+        markup=False,
+    )
+
+
+@voice_app.command("transcribe")
+def voice_transcribe(
+    path: Annotated[Path, typer.Argument(help="16 kHz mono WAV file.")],
+) -> None:
+    """Turn a WAV file into text (handy for testing without a microphone)."""
+    console = Console()
+    settings = load_settings()
+    try:
+        target = validate_path(path, settings.allowed_roots)
+        text = WhisperTranscriber(settings.whisper_model).transcribe(read_wav(target))
+    except (PathAccessError, AudioError) as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(text or "(no words recognised)", markup=False)
+
+
+@voice_app.command("say")
+def voice_say(text: Annotated[str, typer.Argument()]) -> None:
+    """Speak a sentence with the configured voice."""
+    console = Console()
+    speaker, name = choose_speaker(load_settings().piper_model)
+    if not speaker.speak(text):
+        console.print(f"Could not speak with {name}.", markup=False)
+        raise typer.Exit(code=1)
+
+
+@voice_app.command("mute")
+def voice_mute() -> None:
+    """Stop listening, even if `voice listen` is running."""
+    set_muted(load_settings().data_dir, True)
+    Console().print("Microphone muted. `dumbledore voice unmute` turns it back on.")
+
+
+@voice_app.command("unmute")
+def voice_unmute() -> None:
+    """Let `voice listen` hear the wake word again."""
+    set_muted(load_settings().data_dir, False)
+    Console().print("Microphone unmuted.")
+
+
+class _EnterDetector:
+    """Push-to-talk: press Enter instead of saying the wake word."""
+
+    def __init__(self) -> None:
+        self._armed = False
+
+    def process(self, frame: bytes) -> bool:
+        if not self._armed:
+            input("Press Enter, then speak... ")
+            self._armed = True
+        return True
+
+    def reset(self) -> None:
+        self._armed = False
+
+
+@voice_app.command("listen")
+def voice_listen(
+    push_to_talk: Annotated[
+        bool, typer.Option("--push-to-talk", help="Use Enter, not a wake word.")
+    ] = False,
+    once: Annotated[
+        bool, typer.Option("--once", help="Handle one request and exit.")
+    ] = False,
+    allow_actions: Annotated[
+        bool,
+        typer.Option(
+            "--allow-actions",
+            help="Let voice requests use shell and desktop tools (still asks on the keyboard).",
+        ),
+    ] = False,
+) -> None:
+    """Wait for the wake word, then answer spoken requests."""
+    console = Console()
+    settings = load_settings()
+    speaker = (
+        choose_speaker(settings.piper_model)[0] if settings.speak_replies else None
+    )
+
+    def handler(text: str) -> str:
+        console.print(f"You said: {text}", markup=False)
+
+        async def go() -> AgentResult:
+            async with _make_client(settings) as client:
+                return await _ask_with_client(
+                    settings,
+                    text,
+                    console,
+                    client,
+                    voice=True,
+                    allow_actions=allow_actions,
+                )
+
+        try:
+            result = asyncio.run(go())
+        except LLMError as exc:
+            return f"The model failed: {exc}"
+        reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
+        console.print(reply, markup=False, highlight=False)
+        return reply
+
+    labels = {
+        "waiting": "Waiting for the wake word..." if not push_to_talk else "Ready.",
+        "listening": "MIC LIVE: listening to you now",
+        "thinking": "Thinking...",
+        "speaking": "Speaking...",
+    }
+
+    def status(name: str) -> None:
+        console.print(labels.get(name, name), markup=False)
+
+    detector = (
+        _EnterDetector()
+        if push_to_talk
+        else OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
+    )
+    console.print(
+        "Voice is on. The microphone only records after the wake word, and audio is never saved. "
+        "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
+        markup=False,
+    )
+    try:
+        with MicSource() as mic:
+            session = VoiceSession(
+                frames=mic.frames(),
+                detector=detector,
+                transcriber=WhisperTranscriber(settings.whisper_model),
+                handler=handler,
+                speaker=speaker,
+                silence_ms=settings.silence_ms,
+                max_seconds=settings.max_listen_seconds,
+                is_muted=lambda: is_muted(settings.data_dir),
+                on_status=status,
+            )
+            session.run(max_turns=1 if once else None)
+    except AudioError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    except KeyboardInterrupt:
+        console.print("Stopped listening.")
