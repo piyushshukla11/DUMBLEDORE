@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tracked files against forbidden patterns
+        run: |
+          python3 - <<'EOF'
+          import fnmatch
+          import pathlib
+          import subprocess
+          import sys
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          forbidden = [
+              ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx",
+              "*.db", "*.sqlite", "*.jsonl", "*.log", "*.gguf", "*.bin",
+              "*.safetensors", "progress.md", "*.pyc", "__pycache__/*",
+              ".DS_Store", "*.swp",
+          ]
+          bad = []
+          for path in tracked:
+              name = pathlib.Path(path).name
+              if any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(name, pat) for pat in forbidden):
+                  bad.append(path)
+              elif pathlib.Path(path).is_file() and pathlib.Path(path).stat().st_size > 1_048_576:
+                  bad.append(f"{path} (>1MB)")
+          if bad:
+              print("Forbidden tracked files:", bad)
+              sys.exit(1)
+          print(f"Hygiene OK ({len(tracked)} tracked files)")
+          EOF

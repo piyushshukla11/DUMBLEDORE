@@ -2,8 +2,27 @@
 name = "dumbledore"
 version = "0.0.1"
 description = "Local-first, open-source AI assistant for developers"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "piyushshukla11" }]
 requires-python = ">=3.11"
+keywords = ["ai", "assistant", "cli", "local-first", "ollama"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = ["pydantic>=2", "httpx", "rich", "typer"]
+
+[project.urls]
+Repository = "https://github.com/piyushshukla11/DUMBLEDORE"
+Issues = "https://github.com/piyushshukla11/DUMBLEDORE/issues"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
