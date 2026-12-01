@@ -26,6 +26,12 @@ from dumbledore.desktop.capture import (
     clean_captures,
     detect_backend,
 )
+from dumbledore.desktop.control import (
+    STOP_FILE,
+    ControlError,
+    ControlSession,
+    detect_input_backend,
+)
 from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
 from dumbledore.env.history import append_history, latest_failure
 from dumbledore.llm import (
@@ -79,6 +85,8 @@ remind_app = typer.Typer(help="Reminders and commitments.", no_args_is_help=True
 app.add_typer(remind_app, name="remind")
 screen_app = typer.Typer(help="Screen capture (off by default).", no_args_is_help=True)
 app.add_typer(screen_app, name="screen")
+desktop_app = typer.Typer(help="Desktop control kill switch.", no_args_is_help=True)
+app.add_typer(desktop_app, name="desktop")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -133,6 +141,15 @@ async def _ask_with_client(
         context_tokens=settings.context_tokens,
         screen_capture=settings.screen_capture,
         vision_model=settings.vision_model,
+        desktop_session=(
+            ControlSession(
+                settings.data_dir,
+                max_actions=settings.desktop_max_actions,
+                countdown=settings.desktop_countdown,
+            )
+            if settings.desktop_control
+            else None
+        ),
     )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
@@ -154,6 +171,9 @@ async def _ask_with_client(
             console.print(
                 f"[yellow]Proposed tool:[/yellow] {tool.name}({_format_args(dumped)})"
             )
+        note = tool.warning(args)
+        if note:
+            console.print(Panel(note, title="Desktop action", border_style="red"))
         return typer.confirm("Run this action?", default=False)
 
     return await run_agent(
@@ -928,3 +948,37 @@ def screen_clean() -> None:
     console = Console()
     removed = clean_captures(load_settings().data_dir / "captures", max_age=-1)
     console.print(f"Removed {removed} screenshot(s).", markup=False)
+
+
+@desktop_app.command("status")
+def desktop_status() -> None:
+    """Show whether desktop control is on and whether it is stopped."""
+    console = Console()
+    settings = load_settings()
+    state = "on" if settings.desktop_control else "off"
+    stopped = (settings.data_dir / STOP_FILE).exists()
+    try:
+        backend = detect_input_backend()
+    except ControlError as exc:
+        backend = f"unavailable ({exc})"
+    console.print(
+        f"Desktop control: {state}\nKill switch: {'STOPPED' if stopped else 'armed, not tripped'}\n"
+        f"Backend: {backend}\nAction limit per run: {settings.desktop_max_actions}",
+        markup=False,
+    )
+
+
+@desktop_app.command("stop")
+def desktop_stop() -> None:
+    """Stop all desktop actions right now (works while another run is going)."""
+    settings = load_settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (settings.data_dir / STOP_FILE).write_text("stopped\n", encoding="utf-8")
+    Console().print("Desktop control stopped. Undo with `dumbledore desktop resume`.")
+
+
+@desktop_app.command("resume")
+def desktop_resume() -> None:
+    """Clear the kill switch."""
+    (load_settings().data_dir / STOP_FILE).unlink(missing_ok=True)
+    Console().print("Desktop control can run again.")

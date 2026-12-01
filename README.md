@@ -20,6 +20,7 @@ Status: early development.
 - `dumbledore remind capture "I'll send it by Friday"`: finds a commitment in a sentence and asks before saving it.
 - `dumbledore remind watch` (or `remind check` from cron, or `remind service` for a systemd user unit): desktop notifications through `notify-send` when something is due.
 - `dumbledore screen status|capture|describe|clean`: screen capture through `grim` (Wayland) or `maim`/`scrot`/ImageMagick (X11), described by a local vision model. Off by default; turn it on with `DUMBLEDORE_SCREEN_CAPTURE=true`. Screenshots stay in a private folder, are deleted after use unless you keep them, and are never sent to a non-local server. The agent's `look_at_screen` tool asks before every use.
+- `dumbledore desktop status|stop|resume` and the agent tools `desktop_click`, `desktop_type`, `desktop_key`, `desktop_open_app`: mouse and keyboard control through `ydotool`/`wtype` (Wayland) or `xdotool` (X11). Off by default (`DUMBLEDORE_DESKTOP_CONTROL=true`). Every action asks first, with a clear warning; logout shortcuts and anything that looks like a secret are refused; a countdown notification comes before the first action; there is a per-run action cap; and `dumbledore desktop stop` halts everything immediately, even from another terminal. These actions cannot be undone.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -70,6 +71,9 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
+| `desktop_control` | `DUMBLEDORE_DESKTOP_CONTROL` | `false` |
+| `desktop_max_actions` | `DUMBLEDORE_DESKTOP_MAX_ACTIONS` | `20` |
+| `desktop_countdown` | `DUMBLEDORE_DESKTOP_COUNTDOWN` | `3.0` |
 | `vision_model` | `DUMBLEDORE_VISION_MODEL` | `qwen2.5vl:7b` |
 
 ## Project Layout
@@ -106,7 +110,7 @@ ruff format --check .
 - [x] Git helper, log analysis, summarization, and undoable action log
 - [x] Commitment capture and reminders
 - [x] Screen capture (read-only)
-- [ ] Desktop control (click, type, open apps)
+- [x] Desktop control (click, type, keys, open apps, kill switch)
 - [ ] Voice and wake word
 
 ## AI assistance
