@@ -26,6 +26,18 @@ def test_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.allowed_roots == [Path.cwd().resolve()]
 
 
+def test_default_allowed_roots_refuses_home_and_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DUMBLEDORE_ALLOWED_ROOTS", raising=False)
+    assert load_settings().allowed_roots == []
+
+    monkeypatch.chdir(Path("/"))
+    assert load_settings().allowed_roots == []
+
+
 def test_load_from_toml_and_env_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

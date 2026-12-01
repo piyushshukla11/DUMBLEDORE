@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
@@ -71,8 +72,14 @@ def build_system_prompt(registry: ToolRegistry) -> str:
     )
 
 
+_TOOL_OUTPUT_TAG_RE = re.compile(
+    r"<\s*(/?)\s*tool_output\b([^>]*)>",
+    re.IGNORECASE,
+)
+
+
 def _escape_tool_output(text: str) -> str:
-    return text.replace("</tool_output>", "&lt;/tool_output&gt;")
+    return _TOOL_OUTPUT_TAG_RE.sub(r"&lt;\1tool_output\2&gt;", text)
 
 
 def _format_tool_feedback(tool_name: str, result: ToolResult) -> str:
@@ -132,6 +139,7 @@ async def run_agent(
     approve: ApprovalCallback | None = None,
     on_event: EventCallback | None = None,
     max_steps: int = 6,
+    auto_run_safe: bool = False,
 ) -> AgentResult:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
@@ -187,6 +195,7 @@ async def run_agent(
             tool,
             validated_args,
             approve=approve,
+            auto_run_safe=auto_run_safe,
         )
 
         if not approved:

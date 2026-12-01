@@ -20,7 +20,11 @@ def default_config_file() -> Path:
 
 
 def default_allowed_roots() -> list[Path]:
-    return [Path.cwd().resolve()]
+    cwd = Path.cwd().resolve()
+    home = Path.home().resolve()
+    if cwd == home or cwd == Path("/"):
+        return []
+    return [cwd]
 
 
 class Settings(BaseModel):
@@ -29,6 +33,7 @@ class Settings(BaseModel):
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
+    auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
 
     @field_validator("base_url")
@@ -82,6 +87,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_BASE_URL": "base_url",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
+        "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
         "DUMBLEDORE_TIMEOUT": "timeout",
     }
     for env_key, field_name in env_map.items():

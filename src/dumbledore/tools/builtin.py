@@ -3,18 +3,16 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.paths import PathAccessError, validate_path
 
 MAX_COMMAND_OUTPUT_CHARS = 20_000
-
-# Optional safety classifier hook: returns a rejection reason, or None if allowed.
-SafetyHook = Callable[[str], str | None]
 
 
 class ReadFileArgs(BaseModel):
@@ -113,15 +111,14 @@ class RunCommandTool(Tool[RunCommandArgs]):
     args_model = RunCommandArgs
     risk = Risk.WRITE
 
-    def __init__(self, safety_hook: SafetyHook | None = None) -> None:
-        self._safety_hook = safety_hook
+    def assess(self, args: RunCommandArgs) -> Verdict:
+        return classify(args.command)
 
     async def run(self, args: RunCommandArgs) -> ToolResult:
-        # SAFETY HOOK: deterministic safety classifier plugs in here before execution.
-        if self._safety_hook is not None:
-            reason = self._safety_hook(args.command)
-            if reason is not None:
-                return ToolResult(ok=False, error=f"Blocked by safety hook: {reason}")
+        verdict = classify(args.command)
+        if verdict.level == SafetyLevel.BLOCK:
+            reasons = "; ".join(verdict.reasons) or "blocked by safety classifier"
+            return ToolResult(ok=False, error=f"Blocked by safety classifier: {reasons}")
 
         cwd = str(Path(args.cwd).expanduser()) if args.cwd else None
         try:
@@ -169,9 +166,8 @@ def register_builtin_tools(
     registry: ToolRegistry,
     *,
     allowed_roots: Sequence[Path] | None = None,
-    safety_hook: SafetyHook | None = None,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
-    registry.register(RunCommandTool(safety_hook=safety_hook))
+    registry.register(RunCommandTool())
     return registry

@@ -18,6 +18,7 @@ from dumbledore.llm import (
     LLMError,
     LLMTimeoutError,
 )
+from dumbledore.safety.classifier import classify
 from dumbledore.tools.base import Tool, ToolRegistry
 from dumbledore.tools.builtin import register_builtin_tools
 
@@ -68,9 +69,12 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
         dumped = args.model_dump()
         if "command" in dumped:
+            verdict = classify(str(dumped["command"]))
+            reasons = "; ".join(verdict.reasons) if verdict.reasons else "requires approval"
             console.print(
                 Panel(
-                    f"[bold]{dumped['command']}[/bold]",
+                    f"[bold]{dumped['command']}[/bold]\n"
+                    f"[dim]Safety: {verdict.level.value} ({reasons})[/dim]",
                     title=f"Proposed command ({tool.name}, {tool.risk.value})",
                     border_style="yellow",
                 )
@@ -88,6 +92,7 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
             registry=registry,
             approve=approve,
             on_event=lambda event: _print_tool_event(console, event),
+            auto_run_safe=settings.auto_run_safe,
         )
 
 
