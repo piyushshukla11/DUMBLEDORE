@@ -134,18 +134,48 @@ class RunCommandTool(Tool[RunCommandArgs]):
     def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
         self._allowed_roots = list(allowed_roots) if allowed_roots is not None else None
 
+    def _working_dir(self, args: RunCommandArgs) -> Path:
+        """Where the command will run. Must be inside the allowed folders."""
+        if self._allowed_roots is None:
+            return Path(args.cwd).expanduser() if args.cwd else Path.cwd()
+        if args.cwd:
+            return validate_path(args.cwd, self._allowed_roots)
+        # No folder given: run where the user is if that is allowed, else in the
+        # first allowed folder, so a command can never start outside them.
+        try:
+            return validate_path(".", self._allowed_roots)
+        except PathAccessError:
+            if not self._allowed_roots:
+                raise
+            return validate_path(self._allowed_roots[0], self._allowed_roots)
+
     def assess(self, args: RunCommandArgs) -> Verdict:
-        return classify(args.command, allowed_roots=self._allowed_roots)
+        try:
+            cwd = self._working_dir(args)
+        except PathAccessError as exc:
+            return Verdict(
+                level=SafetyLevel.BLOCK,
+                reasons=[f"Working folder is not allowed: {exc}"],
+            )
+        return classify(args.command, allowed_roots=self._allowed_roots, cwd=cwd)
 
     async def run(self, args: RunCommandArgs) -> ToolResult:
-        verdict = classify(args.command)
+        try:
+            cwd_path = self._working_dir(args)
+        except PathAccessError as exc:
+            return ToolResult(
+                ok=False, error=f"Blocked: working folder is not allowed: {exc}"
+            )
+        verdict = classify(
+            args.command, allowed_roots=self._allowed_roots, cwd=cwd_path
+        )
         if verdict.level == SafetyLevel.BLOCK:
             reasons = "; ".join(verdict.reasons) or "blocked by safety classifier"
             return ToolResult(
                 ok=False, error=f"Blocked by safety classifier: {reasons}"
             )
 
-        cwd = str(Path(args.cwd).expanduser()) if args.cwd else None
+        cwd = str(cwd_path)
         try:
             proc = await asyncio.create_subprocess_shell(
                 args.command,

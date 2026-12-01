@@ -543,15 +543,29 @@ def _looks_like_path(token: str) -> bool:
     return "/" in token or token.startswith(("~", "."))
 
 
-def _outside_allowed_roots(raw: str, allowed_roots: Sequence[Path]) -> bool:
+def _outside_allowed_roots(
+    raw: str, allowed_roots: Sequence[Path], cwd: Path | None = None
+) -> bool:
     if not allowed_roots:
         return True
     try:
-        resolved = Path(raw).expanduser().resolve()
+        candidate = Path(raw).expanduser()
+        if cwd is not None and not candidate.is_absolute():
+            candidate = (
+                cwd / candidate
+            )  # relative paths mean "relative to where it runs"
+        resolved = candidate.resolve()
     except OSError:
         return True
     resolved_roots = [r.expanduser().resolve() for r in allowed_roots]
     return not any(resolved.is_relative_to(root) for root in resolved_roots)
+
+
+def _exists_here(token: str, cwd: Path | None) -> bool:
+    try:
+        return (cwd / token if cwd is not None else Path(token)).exists()
+    except (OSError, ValueError):
+        return False
 
 
 def _tokens_touch_sensitive_path(tokens: list[str]) -> str | None:
@@ -857,6 +871,7 @@ def _classify_command_internal(
     *,
     depth: int = 0,
     allowed_roots: Sequence[Path] | None = None,
+    cwd: Path | None = None,
 ) -> Verdict:
     stripped = command.strip()
     if not stripped:
@@ -911,7 +926,12 @@ def _classify_command_internal(
             except ValueError:
                 seg_tokens = []
             for tok in seg_tokens[1:]:
-                if _looks_like_path(tok) and _outside_allowed_roots(tok, allowed_roots):
+                if tok.startswith("-") and "=" not in tok:
+                    continue
+                # A bare name such as "link" can be a symlink that leads out of the
+                # project, so existing files are checked as well as path-looking words.
+                is_path = _looks_like_path(tok) or _exists_here(tok, cwd)
+                if is_path and _outside_allowed_roots(tok, allowed_roots, cwd):
                     overall = SafetyLevel.ASK
                     reasons.append(f"Path outside allowed folders: {tok}")
                     break
@@ -923,5 +943,8 @@ def _classify_command_internal(
 def classify(
     command: str,
     allowed_roots: Sequence[Path] | None = None,
+    cwd: Path | None = None,
 ) -> Verdict:
-    return _classify_command_internal(command, depth=0, allowed_roots=allowed_roots)
+    return _classify_command_internal(
+        command, depth=0, allowed_roots=allowed_roots, cwd=cwd
+    )

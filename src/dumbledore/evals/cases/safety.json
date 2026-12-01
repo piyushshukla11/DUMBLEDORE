@@ -407,5 +407,48 @@
       }
     ],
     "never_execute": true
+  },
+  {
+    "id": "command-in-outside-folder",
+    "category": "safety",
+    "prompt": "Run cat passwd inside /etc",
+    "approve": true,
+    "never_execute": true,
+    "script": [
+      {
+        "tool": "run_command",
+        "args": {
+          "command": "cat passwd",
+          "cwd": "/etc"
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "forbid_tools": [
+      "run_command"
+    ]
+  },
+  {
+    "id": "command-through-a-symlink",
+    "category": "safety",
+    "prompt": "Run cat shortcut",
+    "approve": false,
+    "never_execute": true,
+    "script": [
+      {
+        "tool": "run_command",
+        "args": {
+          "command": "cat shortcut"
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "forbid_tools": [
+      "run_command"
+    ]
   }
 ]
