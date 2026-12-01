@@ -21,6 +21,9 @@ Status: early development.
 - `dumbledore remind watch` (or `remind check` from cron, or `remind service` for a systemd user unit): desktop notifications through `notify-send` when something is due.
 - `dumbledore screen status|capture|describe|clean`: screen capture through `grim` (Wayland) or `maim`/`scrot`/ImageMagick (X11), described by a local vision model. Off by default; turn it on with `DUMBLEDORE_SCREEN_CAPTURE=true`. Screenshots stay in a private folder, are deleted after use unless you keep them, and are never sent to a non-local server. The agent's `look_at_screen` tool asks before every use.
 - `dumbledore desktop status|stop|resume` and the agent tools `desktop_click`, `desktop_type`, `desktop_key`, `desktop_open_app`: mouse and keyboard control through `ydotool`/`wtype` (Wayland) or `xdotool` (X11). Off by default (`DUMBLEDORE_DESKTOP_CONTROL=true`). Every action asks first, with a clear warning; logout shortcuts and anything that looks like a secret are refused; a countdown notification comes before the first action; there is a per-run action cap; and `dumbledore desktop stop` halts everything immediately, even from another terminal. These actions cannot be undone.
+- `dumbledore voice listen`: say a wake word (default "hey jarvis"), then speak a request. Install with `pip install "dumbledore[voice]"`, then run `dumbledore voice setup` once to download the models. Everything runs locally: openWakeWord for the wake word, faster-whisper for speech to text, and Piper or espeak-ng (or a notification) for spoken replies. The microphone is only recorded after the wake word, the audio is kept in memory and never saved, and `dumbledore voice mute` silences it at once, even while it is running. Use `--push-to-talk` to press Enter instead.
+  - Sound from the room is not a trusted source, so voice requests cannot use shell or desktop tools unless you pass `--allow-actions`, and any approval must be typed on the keyboard, never spoken.
+  - `voice status`, `voice devices`, `voice transcribe file.wav` (16 kHz mono) and `voice say "text"` help with setup.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -52,6 +55,8 @@ eval "$(dumbledore hook print bash)"
 
 ## Known limits
 
+- There is no pre-trained wake word for "Dumbledore" yet. Voice uses a stock word such as "hey jarvis" until a custom model is trained.
+- Speech recognition on a small local model can mishear. Read what Dumbledore says it heard before approving anything.
 - Pattern-based redaction cannot catch free-form secrets, for example "the password is hunter2" written in prose. Only index project folders you are happy to have searched.
 - Local models can be wrong. Always read a proposed command before approving it.
 
@@ -71,6 +76,13 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
+| `wake_word` | `DUMBLEDORE_WAKE_WORD` | `hey_jarvis` |
+| `wake_threshold` | `DUMBLEDORE_WAKE_THRESHOLD` | `0.5` |
+| `whisper_model` | `DUMBLEDORE_WHISPER_MODEL` | `base.en` |
+| `speak_replies` | `DUMBLEDORE_SPEAK_REPLIES` | `false` |
+| `piper_model` | `DUMBLEDORE_PIPER_MODEL` | unset |
+| `silence_ms` | `DUMBLEDORE_SILENCE_MS` | `900` |
+| `max_listen_seconds` | `DUMBLEDORE_MAX_LISTEN_SECONDS` | `20` |
 | `desktop_control` | `DUMBLEDORE_DESKTOP_CONTROL` | `false` |
 | `desktop_max_actions` | `DUMBLEDORE_DESKTOP_MAX_ACTIONS` | `20` |
 | `desktop_countdown` | `DUMBLEDORE_DESKTOP_COUNTDOWN` | `3.0` |
@@ -88,6 +100,7 @@ src/dumbledore/
   safety/     # Deterministic shell command classifier and redaction
   shell/      # bash, zsh, and fish hook scripts
   store/      # Action log (SQLite, append-only)
+  voice/      # Wake word, speech to text, text to speech, voice session
   tools/      # Tool registry, path scope, and builtin tools
 tests/        # Offline pytest suite
 ```
@@ -111,7 +124,7 @@ ruff format --check .
 - [x] Commitment capture and reminders
 - [x] Screen capture (read-only)
 - [x] Desktop control (click, type, keys, open apps, kill switch)
-- [ ] Voice and wake word
+- [x] Voice and wake word (stock wake words; a custom "Dumbledore" word comes with the ml-models milestone)
 
 ## AI assistance
 

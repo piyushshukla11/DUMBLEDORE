@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
@@ -69,6 +70,14 @@ class ToolRegistry:
 
     def list_tools(self) -> list[Tool[Any]]:
         return list(self._tools.values())
+
+    def filtered(self, keep: Callable[[Tool[Any]], bool]) -> ToolRegistry:
+        """A new registry holding only the tools for which keep() is true."""
+        copy = ToolRegistry()
+        for tool in self._tools.values():
+            if keep(tool):
+                copy.register(tool)
+        return copy
 
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools.values()]

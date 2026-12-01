@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dumbledore.config import DEFAULT_BASE_URL, DEFAULT_MODEL, load_settings
+from dumbledore.config import DEFAULT_BASE_URL, DEFAULT_MODEL, Settings, load_settings
 
 
 def test_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,3 +60,27 @@ def test_load_from_toml_and_env_override(
     assert settings.config_file == cfg
     assert settings.allowed_roots == [tmp_path.resolve(), Path("/tmp").resolve()]
     assert settings.timeout == 30.0
+
+
+def test_voice_settings_defaults_and_env(monkeypatch) -> None:
+    monkeypatch.setenv("DUMBLEDORE_CONFIG_FILE", "/nonexistent.toml")
+    monkeypatch.delenv("DUMBLEDORE_WAKE_WORD", raising=False)
+    base = load_settings()
+    assert base.wake_word == "hey_jarvis" and base.speak_replies is False
+    assert base.piper_model is None and base.silence_ms == 900
+    monkeypatch.setenv("DUMBLEDORE_WAKE_WORD", "alexa")
+    monkeypatch.setenv("DUMBLEDORE_PIPER_MODEL", "~/voices/en.onnx")
+    monkeypatch.setenv("DUMBLEDORE_SPEAK_REPLIES", "true")
+    tuned = load_settings()
+    assert tuned.wake_word == "alexa" and tuned.speak_replies is True
+    assert tuned.piper_model is not None and "~" not in str(tuned.piper_model)
+
+
+def test_voice_settings_reject_bad_values() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(wake_threshold=0)
+    with pytest.raises(ValidationError):
+        Settings(silence_ms=10)

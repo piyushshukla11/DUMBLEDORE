@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import select
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from dumbledore.tools.base import Risk, Tool, ToolRegistry
+from dumbledore.voice.audio import FRAME_SAMPLES, frame_ms
+from dumbledore.voice.endpoint import Outcome, record_utterance
+from dumbledore.voice.stt import Transcriber
+from dumbledore.voice.tts import Speaker
+from dumbledore.voice.wake import WakeDetector, wait_for_wake
+
+MUTE_FILE = "voice.mute"
+# Skip the tail of the wake word itself so it is not heard as part of the request.
+AFTER_WAKE_SKIP_MS = 400.0
+
+
+def mute_path(data_dir: Path) -> Path:
+    return Path(data_dir) / MUTE_FILE
+
+
+def is_muted(data_dir: Path) -> bool:
+    return mute_path(data_dir).exists()
+
+
+def set_muted(data_dir: Path, muted: bool) -> None:
+    path = mute_path(data_dir)
+    if muted:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.write_text("muted\n", encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def voice_registry(
+    registry: ToolRegistry, *, allow_actions: bool = False
+) -> ToolRegistry:
+    """Tools a voice request may use. Sound from the room is not a trusted source,
+    so shell commands and desktop control are left out unless asked for."""
+    if allow_actions:
+        return registry
+
+    def keep(tool: Tool[Any]) -> bool:
+        return tool.risk != Risk.DESTRUCTIVE and tool.name != "run_command"
+
+    return registry.filtered(keep)
+
+
+def typed_confirm(
+    prompt: str,
+    *,
+    timeout: float = 30.0,
+    stream: Any = None,
+    out: Callable[[str], object] = print,
+) -> bool:
+    """Ask on the keyboard. Silence or anything but y/yes means no."""
+    stream = stream or sys.stdin
+    out(f"{prompt} [y/N] (answer on the keyboard, {timeout:g}s) ")
+    ready, _, _ = select.select([stream], [], [], timeout)
+    if not ready:
+        out("No answer, treating that as no.")
+        return False
+    return stream.readline().strip().lower() in {"y", "yes"}
+
+
+@dataclass
+class Turn:
+    heard: str
+    reply: str
+    spoken: bool
+
+
+class VoiceSession:
+    """wake word -> record one request -> transcribe -> answer -> speak."""
+
+    def __init__(
+        self,
+        *,
+        frames: Iterator[bytes],
+        detector: WakeDetector,
+        transcriber: Transcriber,
+        handler: Callable[[str], str],
+        speaker: Speaker | None = None,
+        silence_ms: int = 900,
+        max_seconds: float = 20.0,
+        is_muted: Callable[[], bool] = lambda: False,
+        should_stop: Callable[[], bool] = lambda: False,
+        on_status: Callable[[str], None] = lambda _s: None,
+    ) -> None:
+        self._frames = frames
+        self._detector = detector
+        self._transcriber = transcriber
+        self._handler = handler
+        self._speaker = speaker
+        self._silence_ms = silence_ms
+        self._max_seconds = max_seconds
+        self._is_muted = is_muted
+        self._should_stop = should_stop
+        self._status = on_status
+
+    def _skip(self, ms: float) -> None:
+        for _ in range(int(ms / frame_ms(FRAME_SAMPLES))):
+            if next(self._frames, None) is None:
+                return
+
+    def run_once(self) -> Turn | None:
+        self._status("waiting")
+        self._detector.reset()
+        heard_wake = wait_for_wake(
+            self._frames,
+            self._detector,
+            is_muted=self._is_muted,
+            should_stop=self._should_stop,
+        )
+        if not heard_wake:
+            return None
+        self._skip(AFTER_WAKE_SKIP_MS)
+
+        self._status("listening")
+        audio, outcome = record_utterance(
+            self._frames, silence_ms=self._silence_ms, max_seconds=self._max_seconds
+        )
+        if outcome == Outcome.NO_SPEECH or not audio:
+            self._status("heard nothing")
+            return Turn("", "", False)
+
+        self._status("thinking")
+        text = self._transcriber.transcribe(audio)
+        del audio  # the recording is never kept
+        if not text:
+            self._status("could not make out any words")
+            return Turn("", "", False)
+
+        reply = self._handler(text)
+        spoken = False
+        if self._speaker is not None and reply:
+            self._status("speaking")
+            spoken = self._speaker.speak(reply)
+        return Turn(text, reply, spoken)
+
+    def run(self, max_turns: int | None = None) -> list[Turn]:
+        turns: list[Turn] = []
+        while not self._should_stop() and (max_turns is None or len(turns) < max_turns):
+            turn = self.run_once()
+            if turn is None:
+                break
+            turns.append(turn)
+        return turns
