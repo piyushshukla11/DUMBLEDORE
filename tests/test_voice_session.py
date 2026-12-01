@@ -210,3 +210,15 @@ def test_typed_confirm(monkeypatch) -> None:
     monkeypatch.setattr(mod.select, "select", lambda r, w, x, t: ([], [], []))
     assert not typed_confirm("ok?", stream=FakeStdin("y\n"), out=out.append)
     assert any("No answer" in line for line in out)
+
+
+def test_voice_registry_never_offers_plugin_tools_by_default() -> None:
+    plugin_tool = T("demo__echo", Risk.WRITE)
+    plugin_tool.is_plugin = True  # type: ignore[attr-defined]
+    reg = ToolRegistry()
+    reg.register(plugin_tool)
+    reg.register(T("read_file", Risk.READ))
+    assert {t.name for t in voice_registry(reg).list_tools()} == {"read_file"}
+    assert "demo__echo" in {
+        t.name for t in voice_registry(reg, allow_actions=True).list_tools()
+    }

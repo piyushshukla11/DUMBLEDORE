@@ -43,6 +43,17 @@ from dumbledore.llm import (
     LLMTimeoutError,
 )
 from dumbledore.onboarding import PullProgress, write_starter_config
+from dumbledore.plugins.loader import register_plugins
+from dumbledore.plugins.state import (
+    PluginError,
+    PluginState,
+    check_file_is_safe,
+    check_name,
+    plugin_path,
+    read_manifest,
+    sha256_of,
+)
+from dumbledore.plugins.template import render as render_plugin_template
 from dumbledore.reminders.parse import extract_commitment, parse_when
 from dumbledore.reminders.scheduler import check_due, watch
 from dumbledore.retrieval.indexer import index_directory
@@ -105,6 +116,10 @@ voice_app = typer.Typer(
     help="Wake word and voice (needs the voice extra).", no_args_is_help=True
 )
 app.add_typer(voice_app, name="voice")
+plugin_app = typer.Typer(
+    help="Plugins: third-party code you choose to trust.", no_args_is_help=True
+)
+app.add_typer(plugin_app, name="plugin")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -175,6 +190,18 @@ async def _ask_with_client(
             else None
         ),
     )
+
+    plugin_report = register_plugins(
+        registry,
+        settings.plugin_folder,
+        PluginState(settings.data_dir),
+        allowed_roots=settings.allowed_roots,
+        data_dir=settings.data_dir,
+    )
+    for plugin_name, problem in plugin_report.problems.items():
+        console.print(
+            f"[yellow]Plugin {plugin_name} skipped:[/yellow] {escape(problem)}"
+        )
 
     if voice:
         registry = voice_registry(registry, allow_actions=allow_actions)
@@ -1317,5 +1344,113 @@ def init(
         '  dumbledore ask "what files are in this folder?"\n'
         '  dumbledore index add .   # then: dumbledore find "something"\n'
         '  dumbledore remind capture "I\'ll review the PR by friday"',
+        markup=False,
+    )
+
+
+@plugin_app.command("list")
+def plugin_list() -> None:
+    """Show the plugin files and whether each one is enabled."""
+    console = Console()
+    settings = load_settings()
+    state = PluginState(settings.data_dir)
+    folder = settings.plugin_folder
+    files = sorted(folder.glob("*.py")) if folder.is_dir() else []
+    if not files:
+        console.print(
+            f"No plugins in {folder}. Create one with `dumbledore plugin new <name>`.",
+            markup=False,
+        )
+        return
+    for path in files:
+        try:
+            check_name(path.stem)
+            info = read_manifest(path)
+            label = f"v{info.version}  {info.description}"
+        except PluginError as exc:
+            label = f"(unusable: {exc})"
+        console.print(
+            f"{path.stem}  [{state.status(folder, path.stem)}]  {label}", markup=False
+        )
+
+
+@plugin_app.command("show")
+def plugin_show(name: Annotated[str, typer.Argument()]) -> None:
+    """Print a plugin's source so you can read it before enabling it."""
+    console = Console()
+    try:
+        path = plugin_path(load_settings().plugin_folder, name)
+        check_file_is_safe(path)
+    except PluginError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(path.read_text(encoding="utf-8"), markup=False, highlight=False)
+
+
+@plugin_app.command("enable")
+def plugin_enable(
+    name: Annotated[str, typer.Argument()],
+    auto_read: Annotated[
+        bool,
+        typer.Option("--auto-read", help="Let its read-only tools run without asking."),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Skip the question.")] = False,
+) -> None:
+    """Turn a plugin on. Its exact file contents are pinned; edits switch it off."""
+    console = Console()
+    settings = load_settings()
+    try:
+        path = plugin_path(settings.plugin_folder, name)
+        check_file_is_safe(path)
+        info = read_manifest(path)
+    except PluginError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    digest = sha256_of(path)
+    lines = len(path.read_text(encoding="utf-8").splitlines())
+    console.print(
+        f"Plugin {info.name} v{info.version}: {info.description}\n"
+        f"File: {path} ({lines} lines)\nSHA-256: {digest}\n\n"
+        "A plugin is Python code that runs with your user's permissions. Only enable one "
+        f"you have read (`dumbledore plugin show {name}`) or trust its author.",
+        markup=False,
+    )
+    if not yes and not typer.confirm("Enable it?", default=False):
+        raise typer.Exit(code=1)
+    PluginState(settings.data_dir).enable(name, digest, auto_read=auto_read)
+    console.print(f"Enabled {name}. Its tools appear as {name}__<tool>.", markup=False)
+
+
+@plugin_app.command("disable")
+def plugin_disable(name: Annotated[str, typer.Argument()]) -> None:
+    """Turn a plugin off."""
+    console = Console()
+    if not PluginState(load_settings().data_dir).disable(name):
+        console.print(f"{name} was not enabled.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Disabled {name}.", markup=False)
+
+
+@plugin_app.command("new")
+def plugin_new(
+    name: Annotated[str, typer.Argument(help="Lowercase letters, digits and _")],
+) -> None:
+    """Write an example plugin you can edit. It starts disabled."""
+    console = Console()
+    settings = load_settings()
+    try:
+        path = plugin_path(settings.plugin_folder, name)
+    except PluginError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(render_plugin_template(name))
+    except FileExistsError:
+        console.print(f"{path} already exists.", markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"Wrote {path}\nRead it, then enable it with: dumbledore plugin enable {name}",
         markup=False,
     )
