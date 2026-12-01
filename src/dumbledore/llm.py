@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Self, TypeVar
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
@@ -31,6 +33,11 @@ class LLMResponseError(LLMError):
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str
+
+
+def is_local_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in {"localhost", "::1"} or host.startswith("127.")
 
 
 def _build_response_format(
@@ -180,6 +187,10 @@ class LLMClient:
             )
 
         data = await self._request("POST", "/chat/completions", json=payload)
+        return self._extract_content(data)
+
+    @staticmethod
+    def _extract_content(data: dict[str, Any]) -> str:
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
             raise LLMResponseError(
@@ -193,6 +204,40 @@ class LLMClient:
                 "Malformed /chat/completions response: missing message content"
             )
         return content
+
+    async def chat_with_image(
+        self,
+        prompt: str,
+        image_png: bytes,
+        *,
+        system: str | None = None,
+        model: str | None = None,
+    ) -> str:
+        """Ask a vision model about one PNG. Only ever sent to a local server."""
+        if not is_local_url(self.base_url):
+            raise LLMError(
+                "Refusing to send a screenshot to a non-local server "
+                f"({self.base_url}). Screenshots stay on this machine."
+            )
+        encoded = base64.b64encode(image_png).decode("ascii")
+        messages: list[dict[str, Any]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{encoded}"},
+                    },
+                ],
+            }
+        )
+        payload = {"model": model or self.model, "messages": messages, "stream": False}
+        data = await self._request("POST", "/chat/completions", json=payload)
+        return self._extract_content(data)
 
     async def chat_structured(
         self,

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_MODEL = "qwen2.5:7b"
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
+DEFAULT_VISION_MODEL = "qwen2.5vl:7b"
 DEFAULT_BASE_URL = "http://localhost:11434/v1"
 
 
@@ -37,6 +38,8 @@ class Settings(BaseModel):
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
     auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
+    screen_capture: bool = False
+    vision_model: str = DEFAULT_VISION_MODEL
     context_tokens: int = Field(default=6000, ge=500)
 
     @field_validator("base_url")
@@ -94,6 +97,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
         "DUMBLEDORE_TIMEOUT": "timeout",
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
+        "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
+        "DUMBLEDORE_VISION_MODEL": "vision_model",
     }
     for env_key, field_name in env_map.items():
         env_val = os.environ.get(env_key)
