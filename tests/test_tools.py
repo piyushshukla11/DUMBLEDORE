@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ from pydantic import BaseModel
 
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.builtin import (
+    MAX_COMMAND_OUTPUT_CHARS,
     ListDirArgs,
     ListDirTool,
     ReadFileArgs,
@@ -129,3 +132,49 @@ def test_run_command_success_failure_timeout_and_hook(tmp_path: Path) -> None:
     blocked = asyncio.run(hooked.run(RunCommandArgs(command="rm -rf /tmp/x")))
     assert blocked.ok is False
     assert "safety hook" in (blocked.error or "")
+
+
+def test_run_command_timeout_kills_process_group(tmp_path: Path) -> None:
+    pid_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys, time; "
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid)); "
+        "time.sleep(30)"
+    )
+    tool = RunCommandTool()
+    res = asyncio.run(
+        tool.run(
+            RunCommandArgs(
+                command=f'"{sys.executable}" -c "{script}"',
+                timeout=0.3,
+            )
+        )
+    )
+    assert res.ok is False
+    assert "timed out" in (res.error or "")
+    assert pid_file.exists()
+    child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            break
+        stat_file = Path(f"/proc/{child_pid}/stat")
+        if stat_file.exists() and ") Z " in stat_file.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail(f"Child process {child_pid} still alive after timeout")
+
+
+def test_run_command_caps_large_output() -> None:
+    total = MAX_COMMAND_OUTPUT_CHARS + 500
+    cmd = f'"{sys.executable}" -c "print(\'A\' * 100 + \'B\' * {total - 200} + \'Z\' * 100)"'
+    tool = RunCommandTool()
+    res = asyncio.run(tool.run(RunCommandArgs(command=cmd)))
+    assert res.ok is True
+    assert res.output.startswith("A" * 100)
+    assert res.output.endswith("Z" * 100)
+    assert "[truncated 500 characters]" in res.output

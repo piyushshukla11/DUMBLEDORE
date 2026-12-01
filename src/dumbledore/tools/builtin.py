@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -8,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.paths import PathAccessError, validate_path
+
+MAX_COMMAND_OUTPUT_CHARS = 20_000
 
 # Optional safety classifier hook: returns a rejection reason, or None if allowed.
 SafetyHook = Callable[[str], str | None]
@@ -94,6 +98,15 @@ class RunCommandArgs(BaseModel):
     cwd: str | None = None
 
 
+def _cap_output(text: str, max_chars: int = MAX_COMMAND_OUTPUT_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    head = max_chars // 2
+    tail = max_chars - head
+    omitted = len(text) - max_chars
+    return f"{text[:head]}\n[truncated {omitted} characters]\n{text[-tail:]}"
+
+
 class RunCommandTool(Tool[RunCommandArgs]):
     name = "run_command"
     description = "Run a shell command and return its output."
@@ -117,6 +130,7 @@ class RunCommandTool(Tool[RunCommandArgs]):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
+                start_new_session=True,
             )
         except OSError as exc:
             return ToolResult(ok=False, error=f"Failed to start command: {exc}")
@@ -127,7 +141,10 @@ class RunCommandTool(Tool[RunCommandArgs]):
                 timeout=args.timeout,
             )
         except TimeoutError:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             await proc.wait()
             return ToolResult(
                 ok=False,
@@ -137,7 +154,7 @@ class RunCommandTool(Tool[RunCommandArgs]):
         stdout = stdout_bytes.decode("utf-8", errors="replace")
         stderr = stderr_bytes.decode("utf-8", errors="replace")
         parts = [part for part in (stdout.rstrip(), stderr.rstrip()) if part]
-        output = "\n".join(parts)
+        output = _cap_output("\n".join(parts))
 
         if proc.returncode != 0:
             return ToolResult(
