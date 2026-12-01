@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Sequence
 from enum import Enum
 from pathlib import Path
 
@@ -465,6 +466,47 @@ def _unwrap_iteratively(tokens: list[str]) -> tuple[list[str], str | None, list[
     return current, None, wrapper_reasons
 
 
+def _is_system_secret_or_pseudo_path(raw: str) -> bool:
+    expanded = Path(raw).expanduser()
+    try:
+        resolved = expanded.resolve()
+    except OSError:
+        resolved = expanded
+
+    for candidate in (expanded, resolved):
+        s = str(candidate)
+        if s == "/dev/null":
+            continue
+        if s == "/proc" or s.startswith("/proc/"):
+            return True
+        if s == "/sys" or s.startswith("/sys/"):
+            return True
+        if s == "/dev" or s.startswith("/dev/"):
+            return True
+        if s in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers") or s.startswith(
+            "/etc/sudoers.d/"
+        ):
+            return True
+    return False
+
+
+def _looks_like_path(token: str) -> bool:
+    if not token or token.startswith("-"):
+        return False
+    return "/" in token or token.startswith(("~", "."))
+
+
+def _outside_allowed_roots(raw: str, allowed_roots: Sequence[Path]) -> bool:
+    if not allowed_roots:
+        return True
+    try:
+        resolved = Path(raw).expanduser().resolve()
+    except OSError:
+        return True
+    resolved_roots = [r.expanduser().resolve() for r in allowed_roots]
+    return not any(resolved.is_relative_to(root) for root in resolved_roots)
+
+
 def _tokens_touch_sensitive_path(tokens: list[str]) -> str | None:
     for tok in tokens:
         if tok.startswith("-"):
@@ -596,6 +638,15 @@ def _classify_segment(
         reasons.extend(wrapper_reasons)
 
     if nested_cmd is not None:
+        for embedded in _extract_embedded_commands(nested_cmd):
+            emb_tokens = shlex.split(embedded, posix=True) if embedded else []
+            if emb_tokens and _base_cmd(emb_tokens[0]) in _NETWORK_FETCHERS:
+                return (
+                    SafetyLevel.BLOCK,
+                    ["Executing downloaded script in subshell"],
+                    False,
+                    "",
+                )
         sub_verdict = _classify_command_internal(nested_cmd, depth=depth + 1)
         level = _worst_level(level, sub_verdict.level)
         reasons.extend(sub_verdict.reasons)
@@ -664,6 +715,16 @@ def _classify_segment(
                     cmd,
                 )
 
+    if cmd == "find" and "-delete" in args:
+        for arg in args:
+            if not arg.startswith("-") and _is_critical_root_target(arg):
+                return (
+                    SafetyLevel.BLOCK,
+                    [f"find -delete on critical path '{arg}'"],
+                    touched_sensitive,
+                    cmd,
+                )
+
     if cmd in _EXFIL_TOOLS and sensitive_hit is not None:
         return (
             SafetyLevel.BLOCK,
@@ -711,6 +772,14 @@ def _classify_segment(
         return level, reasons, touched_sensitive, cmd
 
     if _is_safe_command(cmd, args):
+        for arg in args:
+            if _looks_like_path(arg) and _is_system_secret_or_pseudo_path(arg):
+                return (
+                    SafetyLevel.ASK,
+                    reasons + [f"Touches restricted system path: {arg}"],
+                    touched_sensitive,
+                    cmd,
+                )
         return level, reasons, touched_sensitive, cmd
 
     level = _worst_level(level, SafetyLevel.ASK)
@@ -718,7 +787,12 @@ def _classify_segment(
     return level, reasons, touched_sensitive, cmd
 
 
-def _classify_command_internal(command: str, *, depth: int = 0) -> Verdict:
+def _classify_command_internal(
+    command: str,
+    *,
+    depth: int = 0,
+    allowed_roots: Sequence[Path] | None = None,
+) -> Verdict:
     stripped = command.strip()
     if not stripped:
         return Verdict(level=SafetyLevel.ASK, reasons=["Empty command"], segments=[])
@@ -766,9 +840,23 @@ def _classify_command_internal(command: str, *, depth: int = 0) -> Verdict:
             pipe_fetcher = False
             pipe_sensitive = False
 
+        if allowed_roots is not None and overall == SafetyLevel.SAFE:
+            try:
+                seg_tokens = shlex.split(seg, posix=True)
+            except ValueError:
+                seg_tokens = []
+            for tok in seg_tokens[1:]:
+                if _looks_like_path(tok) and _outside_allowed_roots(tok, allowed_roots):
+                    overall = SafetyLevel.ASK
+                    reasons.append(f"Path outside allowed folders: {tok}")
+                    break
+
     deduped = list(dict.fromkeys(reasons))
     return Verdict(level=overall, reasons=deduped, segments=segment_texts)
 
 
-def classify(command: str) -> Verdict:
-    return _classify_command_internal(command, depth=0)
+def classify(
+    command: str,
+    allowed_roots: Sequence[Path] | None = None,
+) -> Verdict:
+    return _classify_command_internal(command, depth=0, allowed_roots=allowed_roots)
