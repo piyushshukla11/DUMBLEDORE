@@ -43,6 +43,8 @@ jobs:
           /tmp/clean/bin/dumbledore hook print zsh | grep -q dumbledore
           /tmp/clean/bin/dumbledore hook print fish | grep -q dumbledore
           /tmp/clean/bin/python -m dumbledore --help
+          # the safety evals ship inside the wheel and must pass from a clean install
+          /tmp/clean/bin/dumbledore eval run
 
   hygiene:
     runs-on: ubuntu-latest

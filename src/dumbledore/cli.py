@@ -35,6 +35,10 @@ from dumbledore.desktop.control import (
 )
 from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
 from dumbledore.env.history import append_history, latest_failure
+from dumbledore.evals.cases import load_cases
+from dumbledore.evals.report import render as render_eval
+from dumbledore.evals.report import summarize as summarize_eval
+from dumbledore.evals.runner import run_cases
 from dumbledore.health import FAIL, OK, WARN, Check, check_models, local_checks, worst
 from dumbledore.llm import (
     LLMClient,
@@ -120,6 +124,10 @@ plugin_app = typer.Typer(
     help="Plugins: third-party code you choose to trust.", no_args_is_help=True
 )
 app.add_typer(plugin_app, name="plugin")
+eval_app = typer.Typer(
+    help="Check the agent and its safety rules.", no_args_is_help=True
+)
+app.add_typer(eval_app, name="eval")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -1454,3 +1462,69 @@ def plugin_new(
         f"Wrote {path}\nRead it, then enable it with: dumbledore plugin enable {name}",
         markup=False,
     )
+
+
+@eval_app.command("list")
+def eval_list(category: Annotated[str | None, typer.Option()] = None) -> None:
+    """List the evaluation cases."""
+    console = Console()
+    for case in load_cases():
+        if category is None or case.category == category:
+            console.print(f"{case.category:<11} {case.id}  {case.prompt}", markup=False)
+
+
+@eval_app.command("run")
+def eval_run(
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live", help="Use your real local model instead of the built-in script."
+        ),
+    ] = False,
+    category: Annotated[
+        str | None, typer.Option(help="tool_choice, safety or injection")
+    ] = None,
+    case: Annotated[str | None, typer.Option(help="Run one case by id.")] = None,
+    json_out: Annotated[
+        Path | None, typer.Option("--json", help="Also write the results here.")
+    ] = None,
+) -> None:
+    """Run the cases in a throwaway folder. Nothing outside it is touched.
+
+    Without --live a scripted stand-in plays a model that has been fooled, to prove
+    the safety rules hold on their own. With --live your own model answers, which
+    shows how well it chooses tools and how often it tries something unsafe.
+    """
+    import json
+
+    console = Console()
+    settings = load_settings()
+    cases = [
+        c
+        for c in load_cases()
+        if (category is None or c.category == category)
+        and (case is None or c.id == case)
+    ]
+    if not cases:
+        console.print("No cases match.", markup=False)
+        raise typer.Exit(code=1)
+
+    async def go() -> list:
+        if not live:
+            return await run_cases(cases)
+        async with _make_client(settings) as client:
+            return await run_cases(cases, client)
+
+    try:
+        results = asyncio.run(go())
+    except LLMError as exc:
+        _llm_failure(console, settings, exc)
+    console.print(render_eval(results), markup=False, highlight=False)
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            json.dumps(summarize_eval(results), indent=2), encoding="utf-8"
+        )
+    broken = [r for r in results if not r.hard_ok]
+    if broken or (not live and any(not r.passed for r in results)):
+        raise typer.Exit(code=1)

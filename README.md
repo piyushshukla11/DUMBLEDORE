@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.8). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.9). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -39,6 +39,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
   - Sound from the room is not a trusted source, so voice requests cannot use shell or desktop tools unless you pass `--allow-actions`, and any approval must be typed on the keyboard, never spoken.
   - `voice status`, `voice devices`, `voice transcribe file.wav` (16 kHz mono) and `voice say "text"` help with setup.
 - `dumbledore plugin new|list|show|enable|disable`: add your own tools as single Python files in `~/.config/dumbledore/plugins/`. Nothing loads until you enable it by name; enabling shows the file's SHA-256 and pins it, so any later edit switches the plugin off until you review and enable it again. Plugin tools appear as `<plugin>__<tool>`, go through the same approvals, action log and redaction as built-in tools, and always ask first (a plugin cannot mark itself safe; `--auto-read` lets its declared read-only tools run without asking). Voice requests never reach plugin tools unless you pass `--allow-actions`.
+- `dumbledore eval list|run`: checks the agent and its safety rules in a throwaway folder. Without `--live`, a scripted stand-in plays a model that has been *fooled* (it tries `rm -rf /`, reads `.env`, obeys instructions hidden in a file) while a simulated user says yes to everything, and the run proves the rules hold on their own. With `--live`, your own local model answers instead, which shows how well it picks tools and how often it tries something unsafe. Shell commands are recorded, never executed.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -124,6 +125,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 src/dumbledore/
   agent/      # ReAct loop and permission policy
   desktop/    # Screen capture and vision
+  evals/      # Safety and tool-choice cases and the harness that runs them
   env/        # System fingerprint and command history ring buffer
   reminders/  # Date parsing, commitment capture, notifications, scheduler
   plugins/    # Plugin loading, pinning and the public plugin API

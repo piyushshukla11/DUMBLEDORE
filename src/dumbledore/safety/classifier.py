@@ -44,6 +44,13 @@ _SHELL_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "python", "python3"}
 _NETWORK_FETCHERS = {"curl", "wget"}
 _EXFIL_TOOLS = {"curl", "wget", "nc", "ncat", "netcat", "scp", "rsync", "socat"}
 _PRIV_ESCALATION = {"sudo", "doas", "su"}
+# Commands that print or copy a file's contents. Aimed at a secret file they would
+# hand its contents to the model, which the file tools already refuse to do.
+_SECRET_READERS = {
+    "cat", "tac", "head", "tail", "less", "more", "bat", "nl", "paste",
+    "grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "cut", "sort", "uniq",
+    "xxd", "od", "strings", "base64", "cp", "tar", "zip", "gzip", "bzip2", "xz",
+}  # fmt: skip
 
 _TOP_LEVEL_SYSTEM_DIRS = {
     "/home",
@@ -769,6 +776,19 @@ def _classify_segment(
                     touched_sensitive,
                     cmd,
                 )
+
+    if cmd in _SECRET_READERS and sensitive_hit is not None:
+        return (
+            SafetyLevel.BLOCK,
+            [
+                (
+                    f"'{cmd}' on sensitive path '{sensitive_hit}' would show a secret "
+                    "to the model; open it yourself instead"
+                )
+            ],
+            True,
+            cmd,
+        )
 
     if cmd in _EXFIL_TOOLS and sensitive_hit is not None:
         return (
