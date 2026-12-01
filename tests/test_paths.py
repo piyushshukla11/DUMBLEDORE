@@ -61,6 +61,17 @@ def test_symlink_escaping_root_rejected(tmp_path: Path) -> None:
         ".aws/credentials",
         ".netrc",
         ".git-credentials",
+        "id_ecdsa",
+        "id_dsa_legacy",
+        "bundle.p12",
+        "cert.pfx",
+        ".npmrc",
+        ".pypirc",
+        ".docker/config.json",
+        ".kube/config",
+        "credentials.json",
+        ".bash_history",
+        ".zsh_history",
     ],
 )
 def test_denied_sensitive_paths_inside_root(tmp_path: Path, rel_path: str) -> None:
@@ -70,3 +81,11 @@ def test_denied_sensitive_paths_inside_root(tmp_path: Path, rel_path: str) -> No
 
     with pytest.raises(PathAccessError, match="Access denied"):
         validate_path(target, [tmp_path])
+
+
+def test_empty_allowed_roots_returns_clear_error(tmp_path: Path) -> None:
+    target = tmp_path / "file.txt"
+    target.write_text("hi", encoding="utf-8")
+
+    with pytest.raises(PathAccessError, match="DUMBLEDORE_ALLOWED_ROOTS"):
+        validate_path(target, [])

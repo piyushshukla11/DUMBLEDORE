@@ -20,7 +20,11 @@ def default_config_file() -> Path:
 
 
 def default_allowed_roots() -> list[Path]:
-    return [Path.cwd().resolve()]
+    cwd = Path.cwd().resolve()
+    home = Path.home().resolve()
+    if cwd == home or cwd == Path("/"):
+        return []
+    return [cwd]
 
 
 class Settings(BaseModel):

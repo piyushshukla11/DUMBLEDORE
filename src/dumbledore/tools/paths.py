@@ -4,18 +4,27 @@ import fnmatch
 from collections.abc import Sequence
 from pathlib import Path
 
-_DENIED_NAME_PATTERNS = (
+DENIED_NAME_PATTERNS = (
     ".env",
     ".env.*",
     "id_rsa*",
     "id_ed25519*",
+    "id_ecdsa*",
+    "id_dsa*",
     "*.pem",
     "*.key",
+    "*.p12",
+    "*.pfx",
     ".netrc",
     ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    "credentials.json",
+    ".bash_history",
+    ".zsh_history",
 )
 
-_DENIED_DIR_NAMES = (
+DENIED_DIR_NAMES = (
     ".ssh",
     ".gnupg",
     ".mozilla",
@@ -24,39 +33,59 @@ _DENIED_DIR_NAMES = (
     "BraveSoftware",
 )
 
+DENIED_SUBPATHS = (
+    (".aws", "credentials"),
+    (".docker", "config.json"),
+    (".kube", "config"),
+)
+
 
 class PathAccessError(Exception):
     pass
 
 
-def _is_denied(path: Path) -> bool:
+def is_sensitive_path(raw_path: str | Path) -> bool:
+    expanded = Path(raw_path).expanduser()
+    try:
+        resolved = expanded.resolve()
+    except OSError:
+        resolved = expanded
+
+    return _matches_deny_list(expanded) or _matches_deny_list(resolved)
+
+
+def _matches_deny_list(path: Path) -> bool:
     name = path.name
-    if any(fnmatch.fnmatch(name, pattern) for pattern in _DENIED_NAME_PATTERNS):
+    if any(fnmatch.fnmatch(name, pattern) for pattern in DENIED_NAME_PATTERNS):
         return True
 
     parts = path.parts
-    if any(part in _DENIED_DIR_NAMES for part in parts):
+    if any(part in DENIED_DIR_NAMES for part in parts):
         return True
 
     for idx, part in enumerate(parts[:-1]):
-        if part == ".aws" and parts[idx + 1] == "credentials":
-            return True
+        for dir_name, file_name in DENIED_SUBPATHS:
+            if part == dir_name and parts[idx + 1] == file_name:
+                return True
 
     return False
 
 
 def validate_path(raw_path: str | Path, allowed_roots: Sequence[Path]) -> Path:
+    if not allowed_roots:
+        raise PathAccessError(
+            "No allowed folders configured (refusing to default to home or /). "
+            "Run from a project folder or set DUMBLEDORE_ALLOWED_ROOTS."
+        )
+
     expanded = Path(raw_path).expanduser()
     resolved = expanded.resolve()
-
-    if not allowed_roots:
-        raise PathAccessError(f"Path is outside allowed folders: {resolved}")
 
     resolved_roots = [root.expanduser().resolve() for root in allowed_roots]
     if not any(resolved.is_relative_to(root) for root in resolved_roots):
         raise PathAccessError(f"Path is outside allowed folders: {resolved}")
 
-    if _is_denied(expanded) or _is_denied(resolved):
+    if _matches_deny_list(expanded) or _matches_deny_list(resolved):
         raise PathAccessError(f"Access denied to sensitive path: {resolved}")
 
     return resolved
