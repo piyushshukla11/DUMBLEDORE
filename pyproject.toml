@@ -25,7 +25,7 @@ Issues = "https://github.com/piyushshukla11/DUMBLEDORE/issues"
 
 [project.optional-dependencies]
 voice = ["sounddevice>=0.4", "numpy>=1.26", "openwakeword>=0.4", "faster-whisper>=1.0"]
-dev = ["pytest>=8", "ruff>=0.17,<0.18", "numpy>=1.26"]
+dev = ["pytest>=8", "ruff>=0.17.6,<0.18", "numpy>=1.26"]
 
 [project.scripts]
 dumbledore = "dumbledore.cli:app"
