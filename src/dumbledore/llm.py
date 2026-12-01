@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Sequence
+import json
+import re
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Self, TypeVar
 from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
+
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -149,6 +153,44 @@ class LLMClient:
         if not isinstance(data, dict):
             raise LLMResponseError(f"Expected JSON object from {self.base_url}{path}")
         return data
+
+    async def pull_model(self, name: str) -> AsyncIterator[dict[str, Any]]:
+        """Ask Ollama to download a model, yielding its progress messages."""
+        if not _MODEL_NAME_RE.match(name):
+            raise LLMError(f"Not a valid model name: {name!r}")
+        root = self.base_url.removesuffix("/v1")
+        try:
+            async with (
+                httpx.AsyncClient(
+                    base_url=root,
+                    timeout=httpx.Timeout(self.timeout, read=None),
+                    transport=self._transport,
+                ) as client,
+                client.stream(
+                    "POST", "/api/pull", json={"model": name, "stream": True}
+                ) as response,
+            ):
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode("utf-8", errors="replace")
+                    raise LLMResponseError(
+                        f"HTTP {response.status_code} from {root}/api/pull: {body.strip()}",
+                        status_code=response.status_code,
+                    )
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(message, dict):
+                        if message.get("error"):
+                            raise LLMResponseError(str(message["error"]))
+                        yield message
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError(f"Pull of {name} timed out") from exc
+        except httpx.TransportError as exc:
+            raise LLMConnectionError(f"Could not connect to {root}: {exc}") from exc
 
     async def list_models(self) -> list[str]:
         data = await self._request("GET", "/models")

@@ -11,6 +11,7 @@ from dumbledore.llm import (
     ChatMessage,
     LLMClient,
     LLMConnectionError,
+    LLMError,
     LLMResponseError,
     LLMTimeoutError,
 )
@@ -230,3 +231,74 @@ def test_list_models() -> None:
     )
     models = asyncio.run(client.list_models())
     assert models == ["qwen2.5:7b", "llama3.2:latest"]
+
+
+def _pull_client(handler) -> LLMClient:
+    return LLMClient(
+        "http://localhost:11434/v1", "m", transport=httpx.MockTransport(handler)
+    )
+
+
+def _collect(client: LLMClient, name: str) -> list[dict]:
+    async def go() -> list[dict]:
+        return [m async for m in client.pull_model(name)]
+
+    return asyncio.run(go())
+
+
+def test_pull_streams_progress_from_the_native_api() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        lines = [
+            {"status": "pulling manifest"},
+            {"status": "downloading", "total": 100, "completed": 40},
+            {"status": "success"},
+        ]
+        return httpx.Response(
+            200, content="\n".join(json.dumps(x) for x in lines) + "\n"
+        )
+
+    messages = _collect(_pull_client(handler), "qwen2.5:7b")
+    assert seen["url"] == "http://localhost:11434/api/pull"  # not under /v1
+    assert seen["body"]["model"] == "qwen2.5:7b"
+    assert [m["status"] for m in messages] == [
+        "pulling manifest",
+        "downloading",
+        "success",
+    ]
+
+
+def test_pull_rejects_bad_names_before_any_request() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200)
+
+    for bad in ["", "-x", "a b", "x;rm -rf /", "../etc", "a\nb"]:
+        with pytest.raises(LLMError):
+            _collect(_pull_client(handler), bad)
+    assert calls == []
+
+
+def test_pull_reports_errors() -> None:
+    def http_error(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="model not found")
+
+    with pytest.raises(LLMResponseError, match="404"):
+        _collect(_pull_client(http_error), "nope")
+
+    def stream_error(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content='{"error": "pull failed: no space"}\n')
+
+    with pytest.raises(LLMResponseError, match="no space"):
+        _collect(_pull_client(stream_error), "big")
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(LLMConnectionError):
+        _collect(_pull_client(down), "m")
