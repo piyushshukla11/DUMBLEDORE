@@ -39,6 +39,13 @@ class Settings(BaseModel):
     auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
     screen_capture: bool = False
+    wake_word: str = "hey_jarvis"
+    wake_threshold: float = Field(default=0.5, gt=0, le=1)
+    whisper_model: str = "base.en"
+    speak_replies: bool = False
+    piper_model: Path | None = None
+    silence_ms: int = Field(default=900, ge=200, le=5000)
+    max_listen_seconds: float = Field(default=20.0, gt=1, le=120)
     desktop_control: bool = False
     desktop_max_actions: int = Field(default=20, ge=1, le=200)
     desktop_countdown: float = Field(default=3.0, ge=0, le=30)
@@ -49,6 +56,11 @@ class Settings(BaseModel):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("piper_model", mode="before")
+    @classmethod
+    def _expand_model(cls, value: str | Path | None) -> Path | None:
+        return Path(value).expanduser() if value else None
 
     @field_validator("data_dir", "config_file", mode="before")
     @classmethod
@@ -102,6 +114,13 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
+        "DUMBLEDORE_WAKE_WORD": "wake_word",
+        "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
+        "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
+        "DUMBLEDORE_SPEAK_REPLIES": "speak_replies",
+        "DUMBLEDORE_PIPER_MODEL": "piper_model",
+        "DUMBLEDORE_SILENCE_MS": "silence_ms",
+        "DUMBLEDORE_MAX_LISTEN_SECONDS": "max_listen_seconds",
         "DUMBLEDORE_DESKTOP_CONTROL": "desktop_control",
         "DUMBLEDORE_DESKTOP_MAX_ACTIONS": "desktop_max_actions",
         "DUMBLEDORE_DESKTOP_COUNTDOWN": "desktop_countdown",
