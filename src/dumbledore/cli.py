@@ -89,7 +89,13 @@ from dumbledore.tools.logs import (
 from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import format_due
 from dumbledore.tools.summarize import read_text_for_summary, summarize_text
-from dumbledore.voice.audio import AudioError, MicSource, list_input_devices, read_wav
+from dumbledore.voice.audio import (
+    AudioError,
+    MicSource,
+    frame_ms,
+    list_input_devices,
+    read_wav,
+)
 from dumbledore.voice.session import (
     VoiceSession,
     is_muted,
@@ -1089,7 +1095,11 @@ def voice_status() -> None:
     ]
     _, speaker = choose_speaker(settings.piper_model)
     lines = [
-        f"Wake word: {settings.wake_word} (threshold {settings.wake_threshold})",
+        (
+            f"Wake word: custom model {settings.wake_model} (threshold {settings.wake_threshold})"
+            if settings.wake_model
+            else f"Wake word: {settings.wake_word} (threshold {settings.wake_threshold})"
+        ),
         f"Speech model: {settings.whisper_model}",
         f"Replies spoken with: {speaker} ({'on' if settings.speak_replies else 'off'})",
         f"Microphone: {'MUTED' if is_muted(settings.data_dir) else 'not muted'}",
@@ -1186,6 +1196,16 @@ def voice_unmute() -> None:
     Console().print("Microphone unmuted.")
 
 
+def _make_detector(settings: Settings) -> OpenWakeWordDetector:
+    try:
+        return OpenWakeWordDetector(
+            settings.wake_word, settings.wake_threshold, model_path=settings.wake_model
+        )
+    except AudioError as exc:
+        Console().print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+
+
 class _EnterDetector:
     """Push-to-talk: press Enter instead of saying the wake word."""
 
@@ -1257,11 +1277,7 @@ def voice_listen(
     def status(name: str) -> None:
         console.print(labels.get(name, name), markup=False)
 
-    detector = (
-        _EnterDetector()
-        if push_to_talk
-        else OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
-    )
+    detector = _EnterDetector() if push_to_talk else _make_detector(settings)
     console.print(
         "Voice is on. The microphone only records after the wake word, and audio is never saved. "
         "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
@@ -1528,3 +1544,51 @@ def eval_run(
     broken = [r for r in results if not r.hard_ok]
     if broken or (not live and any(not r.passed for r in results)):
         raise typer.Exit(code=1)
+
+
+@voice_app.command("test-wake")
+def voice_test_wake(
+    seconds: Annotated[
+        float, typer.Option(min=3, max=120, help="How long to listen.")
+    ] = 20.0,
+) -> None:
+    """Say your wake word and watch the scores, to pick a good threshold.
+
+    Prints a line whenever the score rises above 0.10, and a summary at the end.
+    Say the word a few times, then talk normally for a while: normal speech should
+    stay well below your threshold. Nothing is recorded or saved.
+    """
+    console = Console()
+    settings = load_settings()
+    detector = _make_detector(settings)
+    frames_wanted = int(seconds * 1000 / frame_ms())
+    peak = 0.0
+    triggers = 0
+    console.print(
+        f"Listening for {seconds:g}s for {detector.word!r}. Say it now. Ctrl+C to stop.",
+        markup=False,
+    )
+    try:
+        with MicSource() as mic:
+            for count, frame in enumerate(mic.frames()):
+                if is_muted(settings.data_dir):
+                    continue
+                fired = detector.process(frame)
+                score = detector.last_score
+                peak = max(peak, score)
+                if fired:
+                    triggers += 1
+                if score >= 0.10:
+                    flag = "  <-- would wake" if fired else ""
+                    console.print(f"score {score:.2f}{flag}", markup=False)
+                if count >= frames_wanted:
+                    break
+    except AudioError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    except KeyboardInterrupt:
+        pass
+    console.print(
+        f"Highest score {peak:.2f}, woke {triggers} time(s) at threshold {settings.wake_threshold}.",
+        markup=False,
+    )

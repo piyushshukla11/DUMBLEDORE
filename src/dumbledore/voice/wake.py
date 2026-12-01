@@ -101,13 +101,23 @@ class OpenWakeWordDetector:
                 'Voice needs extra packages: pip install "dumbledore[voice]"'
             ) from exc
         try:
+            target = str(self.model_path) if self.model_path else self.word
+            framework = (
+                "tflite"
+                if self.model_path and self.model_path.suffix == ".tflite"
+                else "onnx"
+            )
             try:
                 self._model = Model(
-                    wakeword_models=[self.word], inference_framework="onnx"
+                    wakeword_models=[target], inference_framework=framework
                 )
             except TypeError:
                 # Older releases take file paths and ship the models inside the package.
-                path = openwakeword.models[self.word]["model_path"]
+                path = (
+                    target
+                    if self.model_path
+                    else openwakeword.models[self.word]["model_path"]
+                )
                 self._model = Model(wakeword_model_paths=[path])
         except Exception as exc:
             raise AudioError(
