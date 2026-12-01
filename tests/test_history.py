@@ -62,11 +62,17 @@ def test_redact_secrets_all_patterns_in_command_and_output(tmp_path: Path) -> No
         ("git clone https://user:s3cr3t@github.com/a/b", "s3cr3t"),
         ("mysql -u root -pMySecretPass db", "MySecretPass"),
         ("cli --password mypass --token mytok", "mypass"),
+        ("export AWS_SECRET_ACCESS_KEY=fake-secret-999", "fake-secret-999"),
+        ("curl --user bob:fake-pw-123 https://example.com", "fake-pw-123"),
+        ("curl -u bob:fake-pw-456 https://example.com", "fake-pw-456"),
     ]
     for raw, secret in samples:
         redacted = redact_secrets(raw)
         assert secret not in redacted
         assert "[REDACTED]" in redacted
+
+    quoted_bearer = redact_secrets("curl -H 'Authorization: Bearer fake-tok' https://x")
+    assert quoted_bearer == "curl -H 'Authorization: Bearer [REDACTED]' https://x"
 
     key_block = (
         "before\n"
@@ -90,6 +96,25 @@ def test_redact_secrets_all_patterns_in_command_and_output(tmp_path: Path) -> No
     )
     assert "MySecretPass" not in entry.command
     assert "tok_12345" not in entry.output
+
+
+def test_load_history_orders_by_timestamp(tmp_path: Path) -> None:
+    append_history(
+        tmp_path,
+        command="second",
+        exit_code=0,
+        cwd=".",
+        timestamp="2026-01-01T00:00:02+00:00",
+    )
+    append_history(
+        tmp_path,
+        command="first",
+        exit_code=0,
+        cwd=".",
+        timestamp="2026-01-01T00:00:01+00:00",
+    )
+    entries = load_history(tmp_path)
+    assert [e.command for e in entries] == ["first", "second"]
 
 
 def test_concurrent_appends_stay_valid_jsonl(tmp_path: Path) -> None:

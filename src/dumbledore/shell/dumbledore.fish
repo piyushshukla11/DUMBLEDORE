@@ -9,7 +9,8 @@ function _dumbledore_postexec --on-event fish_postexec
     set -l exit_code $status
     set -l cmd $argv[1]
     if test -n "$cmd"; and not _dumbledore_should_skip "$cmd"
-        dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" >/dev/null 2>&1 &
+        set -l ts (date +%s)
+        dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" --ts "$ts" >/dev/null 2>&1 &
         disown 2>/dev/null; or true
     end
 end

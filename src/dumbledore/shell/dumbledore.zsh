@@ -17,7 +17,8 @@ _dumbledore_precmd() {
     local cmd="${_DUMBLEDORE_LAST_CMD:-}"
     _DUMBLEDORE_LAST_CMD=""
     if [[ -n "$cmd" ]] && ! _dumbledore_should_skip "$cmd"; then
-        dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" >/dev/null 2>&1 &!
+        local ts="${EPOCHSECONDS:-$(date +%s)}"
+        dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" --ts "$ts" >/dev/null 2>&1 &!
     fi
 }
 

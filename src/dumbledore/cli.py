@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -25,10 +26,14 @@ from dumbledore.llm import (
     LLMError,
     LLMTimeoutError,
 )
+from dumbledore.retrieval.indexer import index_directory
+from dumbledore.retrieval.search import ollama_embed_texts, search_index
+from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import classify
 from dumbledore.shell import get_hook_script
 from dumbledore.tools.base import Tool, ToolRegistry
 from dumbledore.tools.builtin import register_builtin_tools
+from dumbledore.tools.paths import PathAccessError
 
 app = typer.Typer(
     name="dumbledore",
@@ -37,6 +42,8 @@ app = typer.Typer(
 )
 hook_app = typer.Typer(help="Shell hook integration.")
 app.add_typer(hook_app, name="hook")
+index_app = typer.Typer(help="Manage the local file search index.")
+app.add_typer(index_app, name="index")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -74,6 +81,7 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
     registry = register_builtin_tools(
         ToolRegistry(),
         allowed_roots=settings.allowed_roots,
+        data_dir=settings.data_dir,
     )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
@@ -146,6 +154,142 @@ def ask(
     console.print(result.answer)
 
 
+def _index_db(settings: Settings) -> IndexStore:
+    return IndexStore(settings.data_dir / "index.db")
+
+
+@index_app.command("add")
+def index_add(
+    directory: Annotated[Path, typer.Argument(help="Directory to index.")],
+) -> None:
+    """Index a directory inside allowed roots."""
+    console = Console()
+    settings = load_settings()
+    store = _index_db(settings)
+
+    async def _embed(texts: list[str]) -> list[list[float]] | None:
+        return await ollama_embed_texts(
+            texts,
+            base_url=settings.base_url,
+            model=settings.embed_model,
+        )
+
+    try:
+        stats = asyncio.run(
+            index_directory(
+                store,
+                directory,
+                allowed_roots=settings.allowed_roots,
+                embedder=_embed,
+            )
+        )
+    except PathAccessError as exc:
+        console.print(f"[red]Index error:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+    finally:
+        store.close()
+
+    console.print(
+        f"Indexed {stats.indexed} file(s), skipped {stats.skipped}, removed {stats.removed}."
+    )
+
+
+@index_app.command("status")
+def index_status() -> None:
+    """Show file index statistics."""
+    console = Console()
+    settings = load_settings()
+    store = _index_db(settings)
+    try:
+        st = store.status()
+    finally:
+        store.close()
+    console.print(
+        f"Roots: {len(st.roots)} | Files: {st.file_count} | "
+        f"Chunks: {st.chunk_count} | Embedded: {st.embedded_count}"
+    )
+
+
+@index_app.command("update")
+def index_update() -> None:
+    """Incrementally re-index all registered roots."""
+    console = Console()
+    settings = load_settings()
+    store = _index_db(settings)
+    roots = store.list_roots()
+    total_indexed = 0
+    total_removed = 0
+    try:
+        for root in roots:
+            stats = asyncio.run(
+                index_directory(
+                    store,
+                    Path(root),
+                    allowed_roots=settings.allowed_roots,
+                )
+            )
+            total_indexed += stats.indexed
+            total_removed += stats.removed
+    finally:
+        store.close()
+    console.print(f"Updated {len(roots)} root(s): {total_indexed} indexed, {total_removed} removed.")
+
+
+@index_app.command("remove")
+def index_remove(
+    directory: Annotated[Path, typer.Argument(help="Directory to remove from index.")],
+) -> None:
+    """Remove a directory from the index."""
+    console = Console()
+    settings = load_settings()
+    store = _index_db(settings)
+    try:
+        removed = store.remove_root(directory)
+    finally:
+        store.close()
+    console.print(f"Removed {removed} root(s).")
+
+
+@app.command("find")
+def find_cmd(
+    query: str = typer.Argument(..., help="Search query."),
+    limit: int = typer.Option(5, "--limit", min=1, max=20, help="Max results."),
+) -> None:
+    """Search indexed files."""
+    console = Console()
+    settings = load_settings()
+    store = _index_db(settings)
+
+    async def _embed_one(text: str) -> list[float] | None:
+        vecs = await ollama_embed_texts(
+            [text],
+            base_url=settings.base_url,
+            model=settings.embed_model,
+        )
+        return vecs[0] if vecs else None
+
+    try:
+        response = asyncio.run(
+            search_index(
+                store,
+                query,
+                limit=limit,
+                embed_query=_embed_one,
+                allowed_roots=settings.allowed_roots,
+            )
+        )
+    finally:
+        store.close()
+
+    if not response.used_semantic:
+        console.print("[dim]Semantic embeddings unavailable; using keyword search.[/dim]")
+    if not response.results:
+        console.print("No matching files found.")
+        return
+    for res in response.results:
+        console.print(f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}")
+
+
 @app.command()
 def doctor() -> None:
     """Check that Ollama is reachable and the configured model is available."""
@@ -205,6 +349,10 @@ def hook_record(
             help="Optional file containing captured command output.",
         ),
     ] = None,
+    ts: Annotated[
+        int | None,
+        typer.Option("--ts", help="Unix epoch timestamp when command finished."),
+    ] = None,
 ) -> None:
     """Record a command execution into the local history ring buffer."""
     settings = load_settings()
@@ -216,12 +364,14 @@ def hook_record(
             size = handle.tell()
             handle.seek(max(0, size - max_bytes))
             output = handle.read(max_bytes).decode("utf-8", errors="replace")
+    timestamp = datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
     append_history(
         settings.data_dir,
         command=cmd,
         exit_code=exit_code,
         cwd=cwd,
         output=output,
+        timestamp=timestamp,
     )
 
 
@@ -271,3 +421,4 @@ def fix(
         raise typer.Exit(code=1)
 
     console.print(result.answer)
+

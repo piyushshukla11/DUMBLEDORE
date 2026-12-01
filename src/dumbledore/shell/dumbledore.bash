@@ -28,7 +28,9 @@ _dumbledore_precmd() {
         return
     fi
 
-    (dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" >/dev/null 2>&1 &)
+    local ts
+    ts="${EPOCHSECONDS:-$(date +%s)}"
+    (dumbledore hook record --cmd "$cmd" --exit "$exit_code" --cwd "$PWD" --ts "$ts" >/dev/null 2>&1 &)
 }
 
 if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
@@ -48,7 +50,8 @@ dw() {
     tmpfile="$(mktemp)"
     "$@" 2>&1 | tee "$tmpfile"
     local exit_code=${PIPESTATUS[0]}
-    (dumbledore hook record --cmd "$*" --exit "$exit_code" --cwd "$PWD" --output-file "$tmpfile" >/dev/null 2>&1; rm -f "$tmpfile") &
+    local ts="${EPOCHSECONDS:-$(date +%s)}"
+    (dumbledore hook record --cmd "$*" --exit "$exit_code" --cwd "$PWD" --ts "$ts" --output-file "$tmpfile" >/dev/null 2>&1; rm -f "$tmpfile") &
     disown 2>/dev/null || true
     return "$exit_code"
 }

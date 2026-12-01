@@ -8,6 +8,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from dumbledore.retrieval.search import search_index
+from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.paths import PathAccessError, validate_path
@@ -165,12 +167,58 @@ class RunCommandTool(Tool[RunCommandArgs]):
         return ToolResult(ok=True, output=output)
 
 
+class SearchFilesArgs(BaseModel):
+    query: str = Field(..., min_length=1)
+    limit: int = Field(default=5, gt=0, le=20)
+
+
+class SearchFilesTool(Tool[SearchFilesArgs]):
+    name = "search_files"
+    description = "Search indexed project files by keyword or natural-language query."
+    args_model = SearchFilesArgs
+    risk = Risk.READ
+
+    def __init__(
+        self,
+        data_dir: Path,
+        allowed_roots: Sequence[Path] | None = None,
+    ) -> None:
+        self._data_dir = data_dir
+        self._allowed_roots = list(allowed_roots) if allowed_roots is not None else None
+
+    async def run(self, args: SearchFilesArgs) -> ToolResult:
+        db_path = self._data_dir / "index.db"
+        if not db_path.is_file():
+            return ToolResult(ok=True, output="No files indexed yet.")
+        store = IndexStore(db_path)
+        try:
+            response = await search_index(
+                store,
+                args.query,
+                limit=args.limit,
+                allowed_roots=self._allowed_roots,
+            )
+        finally:
+            store.close()
+
+        if not response.results:
+            return ToolResult(ok=True, output="No matching files found.")
+        lines = [
+            f"{r.path}:{r.start_line}-{r.end_line} (score={r.score:.4f}): {r.snippet}"
+            for r in response.results
+        ]
+        return ToolResult(ok=True, output="\n".join(lines))
+
+
 def register_builtin_tools(
     registry: ToolRegistry,
     *,
     allowed_roots: Sequence[Path] | None = None,
+    data_dir: Path | None = None,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
     registry.register(RunCommandTool(allowed_roots=allowed_roots))
+    if data_dir is not None:
+        registry.register(SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots))
     return registry

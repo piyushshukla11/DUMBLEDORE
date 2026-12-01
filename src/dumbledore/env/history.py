@@ -2,45 +2,17 @@ from __future__ import annotations
 
 import fcntl
 import os
-import re
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from dumbledore.safety.redaction import redact_secrets
+
 MAX_HISTORY_ENTRIES = 50
 COMPACT_THRESHOLD = 100
 MAX_OUTPUT_LINES = 200
-
-_PRIVATE_KEY_BLOCK_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-    re.DOTALL,
-)
-_INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(Bearer\s+)\S+", re.IGNORECASE), r"\1[REDACTED]"),
-    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED]"),
-    (re.compile(r"github_pat_\w+"), "[REDACTED]"),
-    (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED]"),
-    (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
-    (re.compile(r"xox[abprs]-[\w-]+"), "[REDACTED]"),
-    (re.compile(r"(://[^:/@\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
-    (
-        re.compile(
-            r"((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+",
-            re.IGNORECASE,
-        ),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(--?(?:password|passwd|token|secret|api[-_]?key)(?:=|\s+))\S+",
-            re.IGNORECASE,
-        ),
-        r"\1[REDACTED]",
-    ),
-    (re.compile(r"(?<!\S)(-p)[^\s-]+"), r"\1[REDACTED]"),
-)
 
 
 class HistoryEntry(BaseModel):
@@ -49,15 +21,6 @@ class HistoryEntry(BaseModel):
     cwd: str
     timestamp: str
     output: str = ""
-
-
-def redact_secrets(text: str) -> str:
-    if not text:
-        return ""
-    cleaned = _PRIVATE_KEY_BLOCK_RE.sub("[REDACTED PRIVATE KEY]", text)
-    for pattern, replacement in _INLINE_PATTERNS:
-        cleaned = pattern.sub(replacement, cleaned)
-    return cleaned
 
 
 def _truncate_lines(text: str, max_lines: int = MAX_OUTPUT_LINES) -> str:
@@ -89,6 +52,7 @@ def load_history(data_dir: Path) -> list[HistoryEntry]:
             entries.append(HistoryEntry.model_validate_json(stripped))
         except ValidationError:
             continue
+    entries.sort(key=lambda e: e.timestamp)
     return entries[-MAX_HISTORY_ENTRIES:]
 
 
