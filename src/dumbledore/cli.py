@@ -64,6 +64,7 @@ from dumbledore.retrieval.indexer import index_directory
 from dumbledore.retrieval.search import ollama_embed_texts, search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import classify
+from dumbledore.safety.display import clean, markup_safe
 from dumbledore.shell import get_hook_script
 from dumbledore.store.action_log import ActionLog, parse_since
 from dumbledore.store.commitments import CommitmentStore
@@ -169,7 +170,9 @@ def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
         status = "[red]denied[/red]"
 
     summary = _format_args(event.args)
-    console.print(f"[cyan]Tool:[/cyan] {event.tool}({summary}) -> {status}")
+    console.print(
+        f"[cyan]Tool:[/cyan] {markup_safe(event.tool)}({markup_safe(summary)}) -> {status}"
+    )
 
 
 async def _run_ask(settings: Settings, question: str, console: Console) -> AgentResult:
@@ -229,19 +232,22 @@ async def _ask_with_client(
             )
             console.print(
                 Panel(
-                    f"[bold]{dumped['command']}[/bold]\n"
-                    f"[dim]Safety: {verdict.level.value} ({reasons})[/dim]",
+                    f"[bold]{markup_safe(dumped['command'])}[/bold]\n"
+                    f"[dim]Safety: {verdict.level.value} ({markup_safe(reasons)})[/dim]",
                     title=f"Proposed command ({tool.name}, {tool.risk.value})",
                     border_style="yellow",
                 )
             )
         else:
             console.print(
-                f"[yellow]Proposed tool:[/yellow] {tool.name}({_format_args(dumped)})"
+                f"[yellow]Proposed tool:[/yellow] {markup_safe(tool.name)}"
+                f"({markup_safe(_format_args(dumped))})"
             )
         note = tool.warning(args)
         if note:
-            console.print(Panel(note, title="Desktop action", border_style="red"))
+            console.print(
+                Panel(markup_safe(note), title="Desktop action", border_style="red")
+            )
         if voice:
             # Approvals by voice would let any sound in the room say yes.
             return await asyncio.to_thread(typed_confirm, "Run this action?")
@@ -280,22 +286,22 @@ def ask(
         result = asyncio.run(_run_ask(settings, question, console))
     except LLMConnectionError:
         console.print(
-            f"[red]Could not connect to Ollama at {settings.base_url}.[/red] "
+            f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
             "Is Ollama running? Start it with: ollama serve"
         )
         raise typer.Exit(code=1) from None
     except LLMTimeoutError as exc:
-        console.print(f"[red]Request timed out:[/red] {exc}")
+        console.print(f"[red]Request timed out:[/red] {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
     except LLMError as exc:
-        console.print(f"[red]Model request failed:[/red] {exc}")
+        console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
 
     if not result.ok:
-        console.print(f"[red]Agent failed:[/red] {result.error}")
+        console.print(f"[red]Agent failed:[/red] {markup_safe(result.error)}")
         raise typer.Exit(code=1)
 
-    console.print(result.answer)
+    console.print(clean(result.answer), markup=False, highlight=False)
 
 
 def _index_db(settings: Settings) -> IndexStore:
@@ -328,7 +334,7 @@ def index_add(
             )
         )
     except PathAccessError as exc:
-        console.print(f"[red]Index error:[/red] {exc}")
+        console.print(f"[red]Index error:[/red] {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
     finally:
         store.close()
@@ -436,7 +442,8 @@ def find_cmd(
         return
     for res in response.results:
         console.print(
-            f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}"
+            f"[cyan]{markup_safe(res.path)}:{res.start_line}-{res.end_line}[/cyan] "
+            f"{markup_safe(res.snippet)}"
         )
 
 
@@ -462,29 +469,31 @@ def doctor() -> None:
         models = asyncio.run(_run_doctor(settings))
     except LLMConnectionError:
         console.print(
-            f"[red]FAIL[/red]: Ollama is not reachable at {settings.base_url}. "
+            f"[red]FAIL[/red]: Ollama is not reachable at {markup_safe(settings.base_url)}. "
             "Start it with: ollama serve"
         )
         raise typer.Exit(code=1) from None
     except LLMTimeoutError:
         console.print(
-            f"[red]FAIL[/red]: Timed out connecting to Ollama at {settings.base_url}."
+            f"[red]FAIL[/red]: Timed out connecting to Ollama at {markup_safe(settings.base_url)}."
         )
         raise typer.Exit(code=1) from None
     except LLMError as exc:
-        console.print(f"[red]FAIL[/red]: Ollama returned an error: {exc}")
+        console.print(f"[red]FAIL[/red]: Ollama returned an error: {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
 
-    console.print(f"[green]OK[/green]: Ollama reachable at {settings.base_url}")
+    console.print(
+        f"[green]OK[/green]: Ollama reachable at {markup_safe(settings.base_url)}"
+    )
 
     if not _model_is_present(settings.model, models):
         console.print(
-            f"[red]FAIL[/red]: Model '{settings.model}' is not installed. "
+            f"[red]FAIL[/red]: Model '{markup_safe(settings.model)}' is not installed. "
             f"Pull it with: ollama pull {settings.model}"
         )
         raise typer.Exit(code=1)
 
-    console.print(f"[green]OK[/green]: Model '{settings.model}' is ready")
+    console.print(f"[green]OK[/green]: Model '{markup_safe(settings.model)}' is ready")
     extra = [c for c in check_models(settings, models) if c.name != "Chat model"]
     extra += local_checks(settings)
     _print_checks(console, extra)
@@ -500,7 +509,7 @@ def hook_print(
     normalized = shell.lower()
     if normalized not in ("bash", "zsh", "fish"):
         Console().print(
-            f"[red]Unsupported shell:[/red] {shell}. Use bash, zsh, or fish."
+            f"[red]Unsupported shell:[/red] {markup_safe(shell)}. Use bash, zsh, or fish."
         )
         raise typer.Exit(code=1)
     typer.echo(get_hook_script(normalized), nl=False)
@@ -580,32 +589,32 @@ def fix(
         result = asyncio.run(_run_ask(settings, prompt, console))
     except LLMConnectionError:
         console.print(
-            f"[red]Could not connect to Ollama at {settings.base_url}.[/red] "
+            f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
             "Is Ollama running? Start it with: ollama serve"
         )
         raise typer.Exit(code=1) from None
     except LLMTimeoutError as exc:
-        console.print(f"[red]Request timed out:[/red] {exc}")
+        console.print(f"[red]Request timed out:[/red] {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
     except LLMError as exc:
-        console.print(f"[red]Model request failed:[/red] {exc}")
+        console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
         raise typer.Exit(code=1) from None
 
     if not result.ok:
-        console.print(f"[red]Agent failed:[/red] {result.error}")
+        console.print(f"[red]Agent failed:[/red] {markup_safe(result.error)}")
         raise typer.Exit(code=1)
 
-    console.print(result.answer)
+    console.print(clean(result.answer), markup=False, highlight=False)
 
 
 def _llm_failure(console: Console, settings: Settings, exc: LLMError) -> None:
     if isinstance(exc, LLMConnectionError):
         console.print(
-            f"[red]Could not connect to Ollama at {settings.base_url}.[/red] "
+            f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
             "Is Ollama running? Start it with: ollama serve"
         )
     else:
-        console.print(f"[red]Model request failed:[/red] {exc}")
+        console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
     raise typer.Exit(code=1)
 
 
@@ -625,7 +634,7 @@ def log_cmd(
         try:
             since_ts = parse_since(since)
         except ValueError as exc:
-            console.print(f"[red]{exc}[/red]")
+            console.print(f"[red]{markup_safe(exc)}[/red]")
             raise typer.Exit(code=1) from None
     records = ActionLog(settings.data_dir).list(
         tool=tool, since_ts=since_ts, limit=limit
@@ -662,7 +671,7 @@ def undo(
             ActionLog(settings.data_dir), action_id, settings.allowed_roots
         )
     except UndoError as exc:
-        console.print(f"[red]Not undone:[/red] {exc}", markup=True, highlight=False)
+        console.print(f"[red]Not undone:[/red] {markup_safe(exc)}", highlight=False)
         raise typer.Exit(code=1) from None
     console.print(message, markup=False, highlight=False)
 
@@ -678,7 +687,7 @@ def summarize(
     try:
         text = read_text_for_summary(str(path), settings.allowed_roots)
     except (PathAccessError, OSError) as exc:
-        console.print(f"[red]{exc}[/red]", markup=False)
+        console.print(clean(str(exc)), markup=False)
         raise typer.Exit(code=1) from None
 
     async def go() -> str:
@@ -692,7 +701,7 @@ def summarize(
             )
 
     try:
-        console.print(asyncio.run(go()), markup=False, highlight=False)
+        console.print(clean(asyncio.run(go())), markup=False, highlight=False)
     except LLMError as exc:
         _llm_failure(console, settings, exc)
 
@@ -711,9 +720,9 @@ def _print_draft(
     except LLMError as exc:
         _llm_failure(console, settings, exc)
     if not result.ok:
-        console.print(f"[red]{result.error}[/red]", markup=False)
+        console.print(clean(str(result.error)), markup=False)
         raise typer.Exit(code=1)
-    console.print(result.output, markup=False, highlight=False)
+    console.print(clean(result.output), markup=False, highlight=False)
 
 
 @app.command("commit-msg")
@@ -767,7 +776,7 @@ def logs_cmd(
     try:
         lines, truncated = asyncio.run(load())
     except (PathAccessError, JournalError, OSError) as exc:
-        console.print(f"[red]{exc}[/red]", markup=False)
+        console.print(clean(str(exc)), markup=False)
         raise typer.Exit(code=1) from None
 
     text = render_analysis(analyze_lines(lines, truncated=truncated))
@@ -779,7 +788,7 @@ def logs_cmd(
 
     try:
         console.print("\nLikely causes:", markup=False)
-        console.print(asyncio.run(explain()), markup=False, highlight=False)
+        console.print(clean(asyncio.run(explain())), markup=False, highlight=False)
     except LLMError as exc:
         console.print(f"(model unavailable: {exc})", markup=False)
 
@@ -1022,7 +1031,7 @@ def screen_describe(
                 image.unlink(missing_ok=True)
 
     try:
-        console.print(asyncio.run(go()), markup=False, highlight=False)
+        console.print(clean(asyncio.run(go())), markup=False, highlight=False)
     except CaptureError as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1) from None
