@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import asynccontextmanager
+from typing import Any, Literal, Self, TypeVar
+
+import httpx
+from pydantic import BaseModel
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class LLMError(Exception):
+    pass
+
+
+class LLMConnectionError(LLMError):
+    pass
+
+
+class LLMTimeoutError(LLMError):
+    pass
+
+
+class LLMResponseError(LLMError):
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class ChatMessage(BaseModel):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str
+
+
+def _build_response_format(
+    response_schema: type[BaseModel] | dict[str, Any],
+    schema_name: str | None = None,
+) -> dict[str, Any]:
+    if isinstance(response_schema, type) and issubclass(response_schema, BaseModel):
+        return {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name or response_schema.__name__,
+                "strict": True,
+                "schema": response_schema.model_json_schema(),
+            },
+        }
+
+    if response_schema.get("type") == "json_schema" and "json_schema" in response_schema:
+        return response_schema
+
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": schema_name or "response",
+            "strict": True,
+            "schema": response_schema,
+        },
+    }
+
+
+class LLMClient:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        timeout: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout = timeout
+        self._transport = transport
+        self._client = client
+        self._owns_client = client is None
+
+    def _create_httpx_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=self.timeout,
+            transport=self._transport,
+        )
+
+    async def __aenter__(self) -> Self:
+        if self._client is None:
+            self._client = self._create_httpx_client()
+            self._owns_client = True
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            await self._client.aclose()
+            self._client = None
+
+    @asynccontextmanager
+    async def _session(self):
+        if self._client is not None:
+            yield self._client
+            return
+        async with self._create_httpx_client() as client:
+            yield client
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        try:
+            async with self._session() as client:
+                response = await client.request(method, path, **kwargs)
+                response.raise_for_status()
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError(
+                f"Request to {self.base_url}{path} timed out after {self.timeout}s"
+            ) from exc
+        except httpx.ConnectError as exc:
+            raise LLMConnectionError(
+                f"Could not connect to {self.base_url}: {exc}"
+            ) from exc
+        except httpx.TransportError as exc:
+            # Other transport failures (e.g. broken pipe, protocol errors) belong here too.
+            raise LLMConnectionError(
+                f"Transport error talking to {self.base_url}: {exc}"
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.text.strip()
+            raise LLMResponseError(
+                f"HTTP {exc.response.status_code} from {self.base_url}{path}: {detail}",
+                status_code=exc.response.status_code,
+            ) from exc
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise LLMResponseError(
+                f"Invalid JSON from {self.base_url}{path}"
+            ) from exc
+
+        if not isinstance(data, dict):
+            raise LLMResponseError(f"Expected JSON object from {self.base_url}{path}")
+        return data
+
+    async def list_models(self) -> list[str]:
+        data = await self._request("GET", "/models")
+        items = data.get("data")
+        if not isinstance(items, list):
+            raise LLMResponseError("Malformed /models response: missing 'data' list")
+        return [item["id"] for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)]
+
+    async def chat(
+        self,
+        messages: Sequence[ChatMessage | dict[str, str]],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        response_schema: type[BaseModel] | dict[str, Any] | None = None,
+        schema_name: str | None = None,
+    ) -> str:
+        serialized_messages = [
+            msg.model_dump() if isinstance(msg, ChatMessage) else dict(msg)
+            for msg in messages
+        ]
+        payload: dict[str, Any] = {
+            "model": model or self.model,
+            "messages": serialized_messages,
+            "stream": False,
+        }
+        if temperature is not None:
+            payload["temperature"] = temperature
+        if response_schema is not None:
+            payload["response_format"] = _build_response_format(response_schema, schema_name)
+
+        data = await self._request("POST", "/chat/completions", json=payload)
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise LLMResponseError("Malformed /chat/completions response: missing choices")
+
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise LLMResponseError("Malformed /chat/completions response: missing message content")
+        return content
+
+    async def chat_structured(
+        self,
+        messages: Sequence[ChatMessage | dict[str, str]],
+        response_model: type[T],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+    ) -> T:
+        raw = await self.chat(
+            messages,
+            model=model,
+            temperature=temperature,
+            response_schema=response_model,
+        )
+        try:
+            return response_model.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMResponseError(
+                f"Response did not match {response_model.__name__}: {exc}"
+            ) from exc
