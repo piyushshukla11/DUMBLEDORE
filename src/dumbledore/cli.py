@@ -269,7 +269,15 @@ def find_cmd(
         return vecs[0] if vecs else None
 
     try:
-        response = asyncio.run(search_index(store, query, limit=limit, embed_query=_embed_one))
+        response = asyncio.run(
+            search_index(
+                store,
+                query,
+                limit=limit,
+                embed_query=_embed_one,
+                allowed_roots=settings.allowed_roots,
+            )
+        )
     finally:
         store.close()
 

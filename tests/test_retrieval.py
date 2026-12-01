@@ -204,3 +204,97 @@ def test_parse_query_filters() -> None:
     assert p3.extension == ".md"
     assert p3.min_mtime is not None
     assert p3.keyword_query == "notes"
+
+
+def test_indexer_redacts_content_and_skips_private_key_blocks(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "readme.md").write_text("# Project\n\nNormal documentation.\n", encoding="utf-8")
+    (repo / "notes.txt").write_text(
+        "notes\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n",
+        encoding="utf-8",
+    )
+    (repo / "config.yaml").write_text(
+        "db:\n  password: fake-hunter2\n  aws_secret_access_key: fake-aws-secret-123\n",
+        encoding="utf-8",
+    )
+    (repo / "secrets.yml").write_text("api_key: fake-api-999\n", encoding="utf-8")
+    (repo / "credentials.json").write_text('{"token": "fake"}\n', encoding="utf-8")
+    (repo / ".npmrc").write_text("//registry.npmjs.org/:_authToken=fake\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=fake\n", encoding="utf-8")
+    nested = repo / "nested"
+    nested.mkdir()
+    (nested / "id_ecdsa").write_text("fake-ecdsa\n", encoding="utf-8")
+    (repo / "passwd_link").symlink_to("/etc/passwd")
+
+    store = IndexStore(tmp_path / "index.db")
+    try:
+        asyncio.run(index_directory(store, repo, allowed_roots=[tmp_path]))
+        indexed_names = {Path(p).name for p in store.list_files_under(str(repo.resolve()))}
+        assert indexed_names == {"readme.md", "config.yaml"}
+
+        # config.yaml must have secrets redacted in stored chunks.
+        resp_pw = asyncio.run(search_index(store, "fake-hunter2", limit=5))
+        assert not resp_pw.results
+
+        resp_db = asyncio.run(search_index(store, "password", limit=5))
+        assert resp_db.results
+        snippet = resp_db.results[0].snippet
+        assert "[REDACTED]" in snippet
+        assert "fake-hunter2" not in snippet
+        assert "fake-aws-secret-123" not in snippet
+    finally:
+        store.close()
+
+
+def test_search_filters_outside_allowed_roots_and_redacts_at_query_time(
+    tmp_path: Path,
+) -> None:
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    (root_a / "a.txt").write_text("shared_keyword alpha", encoding="utf-8")
+    (root_b / "b.txt").write_text("shared_keyword beta", encoding="utf-8")
+
+    store = IndexStore(tmp_path / "index.db")
+    try:
+        asyncio.run(index_directory(store, root_a, allowed_roots=[tmp_path]))
+        asyncio.run(index_directory(store, root_b, allowed_roots=[tmp_path]))
+
+        # Querying with allowed_roots=[root_a] must drop root_b results.
+        resp = asyncio.run(
+            search_index(store, "shared_keyword", limit=5, allowed_roots=[root_a])
+        )
+        paths = [Path(r.path).name for r in resp.results]
+        assert paths == ["a.txt"]
+
+        # Query-time redaction last line of defense.
+        from dumbledore.retrieval.chunker import Chunk
+
+        secret_file = root_a / "late.txt"
+        secret_file.write_text("placeholder", encoding="utf-8")
+        store.upsert_file_chunks(
+            path=str(secret_file.resolve()),
+            root=str(root_a.resolve()),
+            mtime=time.time(),
+            size=10,
+            sha256="abc",
+            extension=".txt",
+            chunks=[
+                Chunk(
+                    path=str(secret_file.resolve()),
+                    start_line=1,
+                    end_line=1,
+                    text="token=fake-late-secret-777",
+                )
+            ],
+        )
+        resp_late = asyncio.run(
+            search_index(store, "token", limit=5, allowed_roots=[root_a])
+        )
+        assert resp_late.results
+        assert "fake-late-secret-777" not in resp_late.results[0].snippet
+        assert "[REDACTED]" in resp_late.results[0].snippet
+    finally:
+        store.close()

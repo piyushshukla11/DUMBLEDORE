@@ -3,13 +3,16 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field
 
 from dumbledore.retrieval.store import IndexStore, unpack_embedding
+from dumbledore.safety.redaction import redact_secrets
+from dumbledore.tools.paths import is_sensitive_path
 
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
 RRF_K = 60
@@ -143,12 +146,31 @@ def _make_snippet(text: str, max_chars: int = 240) -> str:
     return collapsed[: max_chars - 3] + "..."
 
 
+def _is_path_allowed(
+    raw_path: str,
+    allowed_roots: Sequence[Path] | None,
+) -> bool:
+    if is_sensitive_path(raw_path):
+        return False
+    if allowed_roots is None:
+        return True
+    if not allowed_roots:
+        return False
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except OSError:
+        return False
+    resolved_roots = [r.expanduser().resolve() for r in allowed_roots]
+    return any(resolved.is_relative_to(root) for root in resolved_roots)
+
+
 async def search_index(
     store: IndexStore,
     query: str,
     *,
     limit: int = 5,
     embed_query: QueryEmbedder | None = None,
+    allowed_roots: Sequence[Path] | None = None,
 ) -> SearchResponse:
     parsed = parse_query_filters(query)
     fts_query = sanitize_fts_query(parsed.keyword_query)
@@ -190,13 +212,17 @@ async def search_index(
         rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
         meta[cid] = (path, start_line, end_line, text)
 
-    ranked_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)[:limit]
+    ranked_ids = [
+        cid
+        for cid in sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)
+        if _is_path_allowed(meta[cid][0], allowed_roots)
+    ][:limit]
     results = [
         SearchResult(
             path=meta[cid][0],
             start_line=meta[cid][1],
             end_line=meta[cid][2],
-            snippet=_make_snippet(meta[cid][3]),
+            snippet=_make_snippet(redact_secrets(meta[cid][3])),
             score=rrf_scores[cid],
         )
         for cid in ranked_ids

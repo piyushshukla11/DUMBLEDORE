@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from dumbledore.retrieval.chunker import chunk_text
 from dumbledore.retrieval.store import IndexStore
+from dumbledore.safety.redaction import has_private_key_block, redact_secrets
 from dumbledore.tools.paths import PathAccessError, is_sensitive_path, validate_path
 
 MAX_INDEX_FILE_BYTES = 1_048_576
@@ -135,7 +136,7 @@ async def index_directory(
             continue
 
         text = _read_valid_text(resolved_file)
-        if text is None:
+        if text is None or has_private_key_block(text):
             stats.skipped += 1
             continue
 
@@ -144,7 +145,10 @@ async def index_directory(
             stats.skipped += 1
             continue
 
-        chunks = chunk_text(file_str, text)
+        chunks = [
+            chunk.model_copy(update={"text": redact_secrets(chunk.text)})
+            for chunk in chunk_text(file_str, text)
+        ]
         embeddings: list[list[float] | None] | None = None
         if embedder is not None and chunks:
             vecs = await embedder([c.text for c in chunks])

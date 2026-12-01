@@ -178,8 +178,13 @@ class SearchFilesTool(Tool[SearchFilesArgs]):
     args_model = SearchFilesArgs
     risk = Risk.READ
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        allowed_roots: Sequence[Path] | None = None,
+    ) -> None:
         self._data_dir = data_dir
+        self._allowed_roots = list(allowed_roots) if allowed_roots is not None else None
 
     async def run(self, args: SearchFilesArgs) -> ToolResult:
         db_path = self._data_dir / "index.db"
@@ -187,7 +192,12 @@ class SearchFilesTool(Tool[SearchFilesArgs]):
             return ToolResult(ok=True, output="No files indexed yet.")
         store = IndexStore(db_path)
         try:
-            response = await search_index(store, args.query, limit=args.limit)
+            response = await search_index(
+                store,
+                args.query,
+                limit=args.limit,
+                allowed_roots=self._allowed_roots,
+            )
         finally:
             store.close()
 
@@ -210,5 +220,5 @@ def register_builtin_tools(
     registry.register(ListDirTool(allowed_roots=allowed_roots))
     registry.register(RunCommandTool(allowed_roots=allowed_roots))
     if data_dir is not None:
-        registry.register(SearchFilesTool(data_dir=data_dir))
+        registry.register(SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots))
     return registry
