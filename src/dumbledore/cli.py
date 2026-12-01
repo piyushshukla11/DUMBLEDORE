@@ -132,6 +132,8 @@ eval_app = typer.Typer(
     help="Check the agent and its safety rules.", no_args_is_help=True
 )
 app.add_typer(eval_app, name="eval")
+phone_app = typer.Typer(help="Link a phone to this computer.", no_args_is_help=True)
+app.add_typer(phone_app, name="phone")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -1572,3 +1574,122 @@ def voice_test_wake(
         f"Highest score {peak:.2f}, woke {triggers} time(s) at threshold {settings.wake_threshold}.",
         markup=False,
     )
+
+
+def _phone_modules():
+    try:
+        from dumbledore.phone import pairing, server
+    except ImportError as exc:  # the optional extra is missing
+        Console().print(
+            'The phone link needs extra packages: pip install "dumbledore[phone]"',
+            markup=False,
+        )
+        raise typer.Exit(code=1) from exc
+    return pairing, server
+
+
+@phone_app.command("serve")
+def phone_serve(
+    host: Annotated[
+        str, typer.Option(help="Where to listen. 127.0.0.1 is this computer only.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    address: Annotated[
+        str | None,
+        typer.Option(help="Address the phone should use (default: detected)."),
+    ] = None,
+    allow_actions: Annotated[
+        bool,
+        typer.Option(
+            "--allow-actions",
+            help="Let phone requests use shell, desktop and plugin tools (each still asks).",
+        ),
+    ] = False,
+) -> None:
+    """Start the phone link (HTTPS, paired devices only)."""
+    console = Console()
+    settings = load_settings()
+    _, server = _phone_modules()
+    where = server.resolve_address(host, address)
+    if host in {"0.0.0.0", "::"}:
+        console.print(
+            f"Listening on every network interface. Only paired phones can use it, "
+            f"but anyone on your network can reach the port. Phone address: {where}",
+            markup=False,
+        )
+    ident = server.identity_for(settings, where)
+    console.print(
+        f"Phone link on https://{where}:{port}  (certificate {ident.fingerprint[:23]}...)\n"
+        "Pair a phone with: dumbledore phone pair   |   Stop with Ctrl+C",
+        markup=False,
+    )
+    try:
+        server.serve(settings, host, port, where, allow_actions=allow_actions)
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+    except OSError as exc:
+        console.print(f"Could not start the server: {exc}", markup=False)
+        raise typer.Exit(code=1) from None
+
+
+@phone_app.command("pair")
+def phone_pair(
+    host: Annotated[
+        str, typer.Option(help="The --host you give to `phone serve`.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    address: Annotated[
+        str | None, typer.Option(help="Address the phone should use.")
+    ] = None,
+) -> None:
+    """Show a one-time code and QR code for the phone app (valid for 5 minutes)."""
+    console = Console()
+    settings = load_settings()
+    pairing, server = _phone_modules()
+    where = server.resolve_address(host, address)
+    ident = server.identity_for(settings, where)
+    code = pairing.PhoneState(settings.data_dir).new_code()
+    link = server.pairing_link(where, port, ident.fingerprint, code)
+    try:
+        import segno
+
+        segno.make(link, error="m").terminal(compact=True)
+    except ImportError:
+        pass
+    console.print(
+        f"Pairing code: {code}  (valid 5 minutes, works once)\n"
+        f"Address: {where}:{port}\nCertificate fingerprint:\n  {ident.fingerprint}\n\n"
+        f"Link: {link}",
+        markup=False,
+        soft_wrap=True,  # never break the link across lines: people copy it
+    )
+
+
+@phone_app.command("devices")
+def phone_devices() -> None:
+    """List paired phones."""
+    console = Console()
+    pairing, _ = _phone_modules()
+    devices = pairing.PhoneState(load_settings().data_dir).devices()
+    if not devices:
+        console.print("No phones paired.")
+        return
+    for d in devices:
+        seen = (
+            datetime.fromtimestamp(d.last_seen).strftime("%Y-%m-%d %H:%M")
+            if d.last_seen
+            else "never"
+        )
+        state = "revoked" if d.revoked else "active"
+        console.print(f"#{d.id} {d.name}  [{state}]  last seen {seen}", markup=False)
+
+
+@phone_app.command("revoke")
+def phone_revoke(device_id: Annotated[int, typer.Argument()]) -> None:
+    """Cut a phone off. Its token stops working immediately."""
+    console = Console()
+    pairing, _ = _phone_modules()
+    if not pairing.PhoneState(load_settings().data_dir).revoke(device_id):
+        console.print(f"No active phone #{device_id}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Revoked #{device_id}.", markup=False)
