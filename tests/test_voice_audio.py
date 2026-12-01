@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import array
-import math
 from pathlib import Path
 
 import pytest
+from audio_fixtures import tone
 
 from dumbledore.voice import audio
 from dumbledore.voice.audio import (
     FRAME_BYTES,
-    SAMPLE_RATE,
     AudioError,
     MicSource,
     read_wav,
@@ -17,18 +15,6 @@ from dumbledore.voice.audio import (
     split_frames,
     write_wav,
 )
-
-
-def tone(ms: int, amplitude: int = 8000, hz: int = 440) -> bytes:
-    n = SAMPLE_RATE * ms // 1000
-    samples = array.array(
-        "h",
-        (
-            int(amplitude * math.sin(2 * math.pi * hz * i / SAMPLE_RATE))
-            for i in range(n)
-        ),
-    )
-    return samples.tobytes()
 
 
 def test_rms_db_levels() -> None:
