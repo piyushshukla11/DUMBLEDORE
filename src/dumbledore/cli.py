@@ -8,6 +8,7 @@ from typing import Annotated, Any
 import typer
 from pydantic import BaseModel
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from dumbledore import __version__
@@ -34,6 +35,7 @@ from dumbledore.desktop.control import (
 )
 from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
 from dumbledore.env.history import append_history, latest_failure
+from dumbledore.health import FAIL, OK, WARN, Check, check_models, local_checks, worst
 from dumbledore.llm import (
     LLMClient,
     LLMConnectionError,
@@ -396,6 +398,18 @@ def find_cmd(
         )
 
 
+def _print_checks(console: Console, checks: list[Check]) -> None:
+    tags = {
+        OK: "[green]OK[/green]",
+        WARN: "[yellow]WARN[/yellow]",
+        FAIL: "[red]FAIL[/red]",
+    }
+    for check in checks:
+        console.print(f"{tags[check.status]}: {check.name}: {escape(check.detail)}")
+        if check.hint and check.status != OK:
+            console.print(f"      fix: {escape(check.hint)}")
+
+
 @app.command()
 def doctor() -> None:
     """Check that Ollama is reachable and the configured model is available."""
@@ -429,6 +443,11 @@ def doctor() -> None:
         raise typer.Exit(code=1)
 
     console.print(f"[green]OK[/green]: Model '{settings.model}' is ready")
+    extra = [c for c in check_models(settings, models) if c.name != "Chat model"]
+    extra += local_checks(settings)
+    _print_checks(console, extra)
+    if worst(extra) == FAIL:
+        raise typer.Exit(code=1)
 
 
 @hook_app.command("print")

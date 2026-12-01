@@ -197,3 +197,24 @@ def test_ask_denied_command_via_cli(
     assert "Proposed command" in result.stdout
     assert "denied" in result.stdout
     assert "Did not run it." in result.stdout
+
+
+def test_doctor_lists_extra_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "qwen2.5:7b"}]})
+
+    monkeypatch.setenv("DUMBLEDORE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(
+        "dumbledore.cli._make_client",
+        lambda settings: LLMClient(
+            base_url=settings.base_url,
+            model=settings.model,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0
+    assert "Search embeddings" in result.stdout and "Shell hook" in result.stdout
+    assert "ollama pull nomic-embed-text" in result.stdout
