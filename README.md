@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.6). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.8). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -38,6 +38,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
 - `dumbledore voice listen`: say a wake word (default "hey jarvis"), then speak a request. Install with `pip install "dumbledore[voice]"`, then run `dumbledore voice setup` once to download the models. Everything runs locally: openWakeWord for the wake word, faster-whisper for speech to text, and Piper or espeak-ng (or a notification) for spoken replies. The microphone is only recorded after the wake word, the audio is kept in memory and never saved, and `dumbledore voice mute` silences it at once, even while it is running. Use `--push-to-talk` to press Enter instead.
   - Sound from the room is not a trusted source, so voice requests cannot use shell or desktop tools unless you pass `--allow-actions`, and any approval must be typed on the keyboard, never spoken.
   - `voice status`, `voice devices`, `voice transcribe file.wav` (16 kHz mono) and `voice say "text"` help with setup.
+- `dumbledore plugin new|list|show|enable|disable`: add your own tools as single Python files in `~/.config/dumbledore/plugins/`. Nothing loads until you enable it by name; enabling shows the file's SHA-256 and pins it, so any later edit switches the plugin off until you review and enable it again. Plugin tools appear as `<plugin>__<tool>`, go through the same approvals, action log and redaction as built-in tools, and always ask first (a plugin cannot mark itself safe; `--auto-read` lets its declared read-only tools run without asking). Voice requests never reach plugin tools unless you pass `--allow-actions`.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -69,6 +70,18 @@ eval "$(dumbledore hook print bash)"   # or zsh; for fish: dumbledore hook print
 - **Allowed folders**: file tools (`read_file`, `list_dir`) only access paths inside `allowed_roots` (defaulting to the current project directory, never `~` or `/`) and block sensitive files (`.env`, SSH keys, cloud credentials, browser profiles).
 - **Untrusted tool output**: tool and shell outputs are wrapped in `<tool_output>` delimiters with tag escaping so file or command output cannot inject instructions.
 
+## Writing a plugin
+
+```bash
+dumbledore plugin new wordcount     # writes a working example you can edit
+dumbledore plugin show wordcount    # read it
+dumbledore plugin enable wordcount
+```
+
+A plugin sets `NAME`, `VERSION` and `DESCRIPTION` as plain strings and defines `tools(ctx)` returning `Tool` objects (import them from `dumbledore.plugins.api`). Use `ctx.validate_path(...)` for files so your tool stays inside the allowed folders, and `ctx.data_dir` for your own private storage.
+
+**A plugin is ordinary Python and runs with your user's permissions.** Dumbledore cannot sandbox it. The pinning, approvals and logging protect you from mistakes and from silent changes, not from a plugin that is malicious on purpose. Read a plugin before you enable it.
+
 ## Known limits
 
 - There is no pre-trained wake word for "Dumbledore" yet. Voice uses a stock word such as "hey jarvis" until a custom model is trained.
@@ -92,6 +105,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
+| `plugins_dir` | `DUMBLEDORE_PLUGINS_DIR` | `<config folder>/plugins` |
 | `wake_word` | `DUMBLEDORE_WAKE_WORD` | `hey_jarvis` |
 | `wake_threshold` | `DUMBLEDORE_WAKE_THRESHOLD` | `0.5` |
 | `whisper_model` | `DUMBLEDORE_WHISPER_MODEL` | `base.en` |
@@ -112,6 +126,7 @@ src/dumbledore/
   desktop/    # Screen capture and vision
   env/        # System fingerprint and command history ring buffer
   reminders/  # Date parsing, commitment capture, notifications, scheduler
+  plugins/    # Plugin loading, pinning and the public plugin API
   retrieval/  # File indexing and hybrid search
   safety/     # Deterministic shell command classifier and redaction
   shell/      # bash, zsh, and fish hook scripts
@@ -140,6 +155,7 @@ ruff format --check .
 - [x] Commitment capture and reminders
 - [x] Screen capture (read-only)
 - [x] Desktop control (click, type, keys, open apps, kill switch)
+- [x] Plugins
 - [x] Voice and wake word (stock wake words; a custom "Dumbledore" word comes with the ml-models milestone)
 
 ## AI assistance

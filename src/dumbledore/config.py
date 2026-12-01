@@ -39,6 +39,7 @@ class Settings(BaseModel):
     auto_run_safe: bool = False
     timeout: float = Field(default=60.0, gt=0)
     screen_capture: bool = False
+    plugins_dir: Path | None = None
     wake_word: str = "hey_jarvis"
     wake_threshold: float = Field(default=0.5, gt=0, le=1)
     whisper_model: str = "base.en"
@@ -56,6 +57,15 @@ class Settings(BaseModel):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("plugins_dir", mode="before")
+    @classmethod
+    def _expand_plugins(cls, value: str | Path | None) -> Path | None:
+        return Path(value).expanduser() if value else None
+
+    @property
+    def plugin_folder(self) -> Path:
+        return self.plugins_dir or (self.config_file.parent / "plugins")
 
     @field_validator("piper_model", mode="before")
     @classmethod
@@ -114,6 +124,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
+        "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",
         "DUMBLEDORE_WAKE_WORD": "wake_word",
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
         "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
