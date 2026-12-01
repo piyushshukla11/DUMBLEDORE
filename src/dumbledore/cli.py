@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import typer
+from pydantic import BaseModel
 from rich.console import Console
+from rich.panel import Panel
 
 from dumbledore import __version__
+from dumbledore.agent.loop import AgentResult, ToolCallEvent, run_agent
+from dumbledore.agent.policy import Decision
 from dumbledore.config import Settings, load_settings
 from dumbledore.llm import (
-    ChatMessage,
     LLMClient,
     LLMConnectionError,
     LLMError,
     LLMTimeoutError,
 )
+from dumbledore.tools.base import Tool, ToolRegistry
+from dumbledore.tools.builtin import register_builtin_tools
 
 app = typer.Typer(
     name="dumbledore",
@@ -37,9 +43,49 @@ def _make_client(settings: Settings) -> LLMClient:
     )
 
 
-async def _run_ask(settings: Settings, question: str) -> str:
+def _format_args(args: dict[str, Any]) -> str:
+    return ", ".join(f"{key}={value!r}" for key, value in args.items())
+
+
+def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
+    if event.decision == Decision.ALLOW:
+        status = "[green]allowed[/green]"
+    elif event.approved:
+        status = "[green]approved[/green]"
+    else:
+        status = "[red]denied[/red]"
+
+    summary = _format_args(event.args)
+    console.print(f"[cyan]Tool:[/cyan] {event.tool}({summary}) -> {status}")
+
+
+async def _run_ask(settings: Settings, question: str, console: Console) -> AgentResult:
+    registry = register_builtin_tools(ToolRegistry())
+
+    async def approve(tool: Tool[Any], args: BaseModel) -> bool:
+        dumped = args.model_dump()
+        if "command" in dumped:
+            console.print(
+                Panel(
+                    f"[bold]{dumped['command']}[/bold]",
+                    title=f"Proposed command ({tool.name}, {tool.risk.value})",
+                    border_style="yellow",
+                )
+            )
+        else:
+            console.print(
+                f"[yellow]Proposed tool:[/yellow] {tool.name}({_format_args(dumped)})"
+            )
+        return typer.confirm("Run this action?", default=False)
+
     async with _make_client(settings) as client:
-        return await client.chat([ChatMessage(role="user", content=question)])
+        return await run_agent(
+            question,
+            llm=client,
+            registry=registry,
+            approve=approve,
+            on_event=lambda event: _print_tool_event(console, event),
+        )
 
 
 async def _run_doctor(settings: Settings) -> list[str]:
@@ -61,7 +107,7 @@ def ask(
     console = Console()
     settings = load_settings()
     try:
-        answer = asyncio.run(_run_ask(settings, question))
+        result = asyncio.run(_run_ask(settings, question, console))
     except LLMConnectionError:
         console.print(
             f"[red]Could not connect to Ollama at {settings.base_url}.[/red] "
@@ -75,7 +121,11 @@ def ask(
         console.print(f"[red]Model request failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
-    console.print(answer)
+    if not result.ok:
+        console.print(f"[red]Agent failed:[/red] {result.error}")
+        raise typer.Exit(code=1)
+
+    console.print(result.answer)
 
 
 @app.command()

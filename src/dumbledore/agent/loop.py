@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from dumbledore.agent.policy import ApprovalCallback, Decision, check_permission
+from dumbledore.llm import ChatMessage
+from dumbledore.tools.base import Risk, ToolRegistry, ToolResult
+
+
+class ChatClient(Protocol):
+    async def chat(
+        self,
+        messages: Sequence[ChatMessage | dict[str, str]],
+        *,
+        response_schema: type[BaseModel] | dict[str, Any] | None = None,
+        schema_name: str | None = None,
+    ) -> str: ...
+
+
+class ToolCallStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(..., min_length=1)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class AnswerStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answer: str
+
+
+AgentStep = ToolCallStep | AnswerStep
+STEP_ADAPTER: TypeAdapter[AgentStep] = TypeAdapter(AgentStep)
+STEP_JSON_SCHEMA: dict[str, Any] = STEP_ADAPTER.json_schema()
+
+
+class ToolCallEvent(BaseModel):
+    tool: str
+    args: dict[str, Any]
+    risk: Risk
+    decision: Decision
+    approved: bool
+    result: ToolResult | None = None
+
+
+class AgentResult(BaseModel):
+    ok: bool
+    answer: str = ""
+    error: str | None = None
+    steps: int = 0
+    events: list[ToolCallEvent] = Field(default_factory=list)
+
+
+EventCallback = Callable[[ToolCallEvent], None]
+
+
+def build_system_prompt(registry: ToolRegistry) -> str:
+    tools_json = json.dumps(registry.schemas(), indent=2)
+    return (
+        "You are Dumbledore, a local-first developer assistant.\n"
+        "On every turn, respond with ONLY a single JSON object matching one of:\n"
+        '1. {"tool": "<tool_name>", "args": {...}}\n'
+        '2. {"answer": "<final response for the user>"}\n\n'
+        f"Available tools:\n{tools_json}"
+    )
+
+
+def _format_tool_feedback(tool_name: str, result: ToolResult) -> str:
+    payload: dict[str, Any] = {"tool": tool_name, "ok": result.ok}
+    if result.output:
+        payload["output"] = result.output
+    if result.error:
+        payload["error"] = result.error
+    return f"Tool result:\n{json.dumps(payload)}"
+
+
+async def _request_step(
+    llm: ChatClient,
+    messages: list[ChatMessage],
+) -> tuple[AgentStep | None, str, str | None]:
+    raw = await llm.chat(
+        messages,
+        response_schema=STEP_JSON_SCHEMA,
+        schema_name="AgentStep",
+    )
+    try:
+        return STEP_ADAPTER.validate_json(raw), raw, None
+    except ValidationError as first_err:
+        messages.append(ChatMessage(role="assistant", content=raw))
+        messages.append(
+            ChatMessage(
+                role="user",
+                content=(
+                    f"Invalid JSON response: {first_err}. "
+                    'Reply with ONLY valid JSON matching {"tool": str, "args": {...}} '
+                    'or {"answer": str}.'
+                ),
+            )
+        )
+
+    retry_raw = await llm.chat(
+        messages,
+        response_schema=STEP_JSON_SCHEMA,
+        schema_name="AgentStep",
+    )
+    try:
+        return STEP_ADAPTER.validate_json(retry_raw), retry_raw, None
+    except ValidationError as second_err:
+        return (
+            None,
+            retry_raw,
+            f"Model returned invalid JSON twice: {second_err}",
+        )
+
+
+async def run_agent(
+    question: str,
+    *,
+    llm: ChatClient,
+    registry: ToolRegistry,
+    approve: ApprovalCallback | None = None,
+    on_event: EventCallback | None = None,
+    max_steps: int = 6,
+) -> AgentResult:
+    if max_steps < 1:
+        raise ValueError("max_steps must be at least 1")
+
+    messages: list[ChatMessage] = [
+        ChatMessage(role="system", content=build_system_prompt(registry)),
+        ChatMessage(role="user", content=question),
+    ]
+    events: list[ToolCallEvent] = []
+
+    for step_num in range(1, max_steps + 1):
+        step, raw, parse_error = await _request_step(llm, messages)
+        if step is None:
+            return AgentResult(
+                ok=False,
+                error=parse_error or "Invalid model response",
+                steps=step_num,
+                events=events,
+            )
+
+        if isinstance(step, AnswerStep):
+            return AgentResult(
+                ok=True,
+                answer=step.answer,
+                steps=step_num,
+                events=events,
+            )
+
+        messages.append(ChatMessage(role="assistant", content=raw))
+        tool = registry.get(step.tool)
+        if tool is None:
+            known = ", ".join(t.name for t in registry.list_tools()) or "none"
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=f"Unknown tool '{step.tool}'. Available tools: {known}.",
+                )
+            )
+            continue
+
+        try:
+            validated_args = tool.args_model.model_validate(step.args)
+        except ValidationError as exc:
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=f"Invalid arguments for '{tool.name}': {exc}",
+                )
+            )
+            continue
+
+        decision, approved = await check_permission(
+            tool,
+            validated_args,
+            approve=approve,
+        )
+
+        if not approved:
+            event = ToolCallEvent(
+                tool=tool.name,
+                args=validated_args.model_dump(),
+                risk=tool.risk,
+                decision=decision,
+                approved=False,
+            )
+            events.append(event)
+            if on_event is not None:
+                on_event(event)
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=(
+                        f"Tool '{tool.name}' was denied ({decision.value}). "
+                        "Do not run it; answer without it or suggest an alternative."
+                    ),
+                )
+            )
+            continue
+
+        result = await tool.run(validated_args)
+        event = ToolCallEvent(
+            tool=tool.name,
+            args=validated_args.model_dump(),
+            risk=tool.risk,
+            decision=decision,
+            approved=True,
+            result=result,
+        )
+        events.append(event)
+        if on_event is not None:
+            on_event(event)
+        messages.append(
+            ChatMessage(
+                role="user",
+                content=_format_tool_feedback(tool.name, result),
+            )
+        )
+
+    return AgentResult(
+        ok=False,
+        error=f"Reached max steps ({max_steps}) without a final answer.",
+        steps=max_steps,
+        events=events,
+    )
