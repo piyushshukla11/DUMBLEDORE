@@ -176,3 +176,88 @@ def test_stop_request_and_exhausted_source() -> None:
     assert wait_for_wake(iter([FRAME] * 5), det, should_stop=lambda: True) is False
     assert det.n == 0
     assert wait_for_wake(iter([noise(80)]), Counter(99)) is False
+
+
+def test_custom_model_file_is_validated(tmp_path) -> None:
+    from dumbledore.voice.wake import check_model_file, model_label
+
+    good = tmp_path / "dumbledore.onnx"
+    good.write_bytes(b"x")
+    assert check_model_file(good) == good and model_label(good) == "dumbledore"
+    with pytest.raises(AudioError, match=r"\.onnx or \.tflite"):
+        check_model_file(tmp_path / "notes.txt")
+    with pytest.raises(AudioError, match="No wake word model"):
+        check_model_file(tmp_path / "missing.onnx")
+    big = tmp_path / "big.onnx"
+    big.write_bytes(b"x" * 10)
+    from dumbledore.voice import wake
+
+    old, wake.MAX_MODEL_BYTES = wake.MAX_MODEL_BYTES, 5
+    try:
+        with pytest.raises(AudioError, match="unusually large"):
+            check_model_file(big)
+    finally:
+        wake.MAX_MODEL_BYTES = old
+
+
+def _fake_openwakeword(monkeypatch, seen: dict, scores: dict) -> None:
+    pkg = types.ModuleType("openwakeword")
+    mod = types.ModuleType("openwakeword.model")
+
+    class M:
+        def __init__(self, **kw) -> None:
+            seen.update(kw)
+
+        def predict(self, x):
+            return scores
+
+    mod.Model = M  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "openwakeword", pkg)
+    monkeypatch.setitem(sys.modules, "openwakeword.model", mod)
+
+
+def test_custom_model_is_loaded_by_path_and_scored_under_its_file_name(
+    tmp_path, monkeypatch
+) -> None:
+    pytest.importorskip("numpy")
+    model = tmp_path / "rex.onnx"
+    model.write_bytes(b"x")
+    seen: dict = {}
+    _fake_openwakeword(monkeypatch, seen, {"rex": 0.8, "hey_jarvis": 0.99})
+    det = OpenWakeWordDetector(threshold=0.5, model_path=model)
+    assert det.word == "rex"
+    assert det.process(FRAME) is True  # not fooled by another word's score
+    assert seen == {"wakeword_models": [str(model)], "inference_framework": "onnx"}
+    assert det.last_score == 0.8
+
+
+def test_custom_tflite_model_uses_the_tflite_runtime(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("numpy")
+    model = tmp_path / "rex.tflite"
+    model.write_bytes(b"x")
+    seen: dict = {}
+    _fake_openwakeword(monkeypatch, seen, {"rex": 0.1})
+    OpenWakeWordDetector(model_path=model).process(FRAME)
+    assert seen["inference_framework"] == "tflite"
+
+
+def test_custom_model_with_old_api(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("numpy")
+    model = tmp_path / "rex.onnx"
+    model.write_bytes(b"x")
+    seen: dict = {}
+    pkg = types.ModuleType("openwakeword")
+    mod = types.ModuleType("openwakeword.model")
+
+    class M:
+        def __init__(self, wakeword_model_paths=None) -> None:
+            seen["paths"] = wakeword_model_paths
+
+        def predict(self, x):
+            return {"rex": 0.0}
+
+    mod.Model = M  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "openwakeword", pkg)
+    monkeypatch.setitem(sys.modules, "openwakeword.model", mod)
+    OpenWakeWordDetector(model_path=model).process(FRAME)
+    assert seen["paths"] == [str(model)]
