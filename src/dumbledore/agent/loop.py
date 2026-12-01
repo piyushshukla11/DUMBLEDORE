@@ -81,16 +81,16 @@ _TOOL_OUTPUT_TAG_RE = re.compile(
 )
 
 
-def _escape_tool_output(text: str) -> str:
+def escape_tool_output(text: str) -> str:
     return _TOOL_OUTPUT_TAG_RE.sub(r"&lt;\1tool_output\2&gt;", text)
 
 
 def _format_tool_feedback(tool_name: str, result: ToolResult) -> str:
     parts: list[str] = []
     if result.output:
-        parts.append(_escape_tool_output(result.output))
+        parts.append(escape_tool_output(result.output))
     if result.error:
-        parts.append(f"error: {_escape_tool_output(result.error)}")
+        parts.append(f"error: {escape_tool_output(result.error)}")
     body = "\n".join(parts)
     return f'<tool_output tool="{tool_name}" ok="{str(result.ok).lower()}">\n{body}\n</tool_output>'
 
