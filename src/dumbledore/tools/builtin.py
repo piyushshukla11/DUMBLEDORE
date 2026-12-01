@@ -9,10 +9,12 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from dumbledore.agent.loop import ChatClient
+from dumbledore.desktop.control import ControlSession
 from dumbledore.retrieval.search import search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
+from dumbledore.tools.desktop import ClickTool, KeyTool, OpenAppTool, TypeTool
 from dumbledore.tools.files import MoveFileTool, WriteFileTool
 from dumbledore.tools.git import (
     BranchSummaryTool,
@@ -237,6 +239,7 @@ def register_builtin_tools(
     context_tokens: int = 6000,
     screen_capture: bool = False,
     vision_model: str = "qwen2.5vl:7b",
+    desktop_session: ControlSession | None = None,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -255,6 +258,11 @@ def register_builtin_tools(
     registry.register(GitDiffTool(roots))
     registry.register(GitLogTool(roots))
     registry.register(AnalyzeLogTool(llm, roots))
+    if desktop_session is not None:
+        registry.register(ClickTool(desktop_session))
+        registry.register(TypeTool(desktop_session))
+        registry.register(KeyTool(desktop_session))
+        registry.register(OpenAppTool(desktop_session))
     if llm is not None:
         registry.register(SummarizeTool(llm, roots, context_tokens))
         registry.register(CommitMessageTool(llm, roots))
