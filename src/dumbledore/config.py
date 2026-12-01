@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import os
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field, field_validator
+
+DEFAULT_MODEL = "qwen2.5:7b"
+DEFAULT_BASE_URL = "http://localhost:11434/v1"
+
+
+def default_data_dir() -> Path:
+    return Path.home() / ".local" / "share" / "dumbledore"
+
+
+def default_config_file() -> Path:
+    return Path.home() / ".config" / "dumbledore" / "config.toml"
+
+
+class Settings(BaseModel):
+    model: str = DEFAULT_MODEL
+    base_url: str = DEFAULT_BASE_URL
+    data_dir: Path = Field(default_factory=default_data_dir)
+    config_file: Path = Field(default_factory=default_config_file)
+    timeout: float = Field(default=60.0, gt=0)
+
+    @field_validator("base_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @field_validator("data_dir", "config_file", mode="before")
+    @classmethod
+    def _expand_path(cls, value: str | Path) -> Path:
+        return Path(value).expanduser()
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    # Allow either flat top-level keys or a [dumbledore] section.
+    if isinstance(raw.get("dumbledore"), dict):
+        nested = dict(raw["dumbledore"])
+        for key, value in raw.items():
+            if key != "dumbledore" and key not in nested:
+                nested[key] = value
+        return nested
+    return raw
+
+
+def load_settings(config_file: Path | None = None) -> Settings:
+    env_config = os.environ.get("DUMBLEDORE_CONFIG_FILE")
+    resolved_config = (
+        Path(config_file).expanduser()
+        if config_file is not None
+        else Path(env_config).expanduser()
+        if env_config
+        else default_config_file()
+    )
+
+    values: dict[str, Any] = _read_toml(resolved_config)
+    values["config_file"] = resolved_config
+
+    env_map = {
+        "DUMBLEDORE_MODEL": "model",
+        "DUMBLEDORE_BASE_URL": "base_url",
+        "DUMBLEDORE_DATA_DIR": "data_dir",
+        "DUMBLEDORE_TIMEOUT": "timeout",
+    }
+    for env_key, field_name in env_map.items():
+        env_val = os.environ.get(env_key)
+        if env_val is not None and env_val != "":
+            values[field_name] = env_val
+
+    return Settings(**values)
