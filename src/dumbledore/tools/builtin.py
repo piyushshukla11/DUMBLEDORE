@@ -111,8 +111,11 @@ class RunCommandTool(Tool[RunCommandArgs]):
     args_model = RunCommandArgs
     risk = Risk.WRITE
 
+    def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
+        self._allowed_roots = list(allowed_roots) if allowed_roots is not None else None
+
     def assess(self, args: RunCommandArgs) -> Verdict:
-        return classify(args.command)
+        return classify(args.command, allowed_roots=self._allowed_roots)
 
     async def run(self, args: RunCommandArgs) -> ToolResult:
         verdict = classify(args.command)
@@ -169,5 +172,5 @@ def register_builtin_tools(
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
-    registry.register(RunCommandTool())
+    registry.register(RunCommandTool(allowed_roots=allowed_roots))
     return registry
