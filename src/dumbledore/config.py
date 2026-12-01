@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_MODEL = "qwen2.5:7b"
+DEFAULT_EMBED_MODEL = "nomic-embed-text"
 DEFAULT_BASE_URL = "http://localhost:11434/v1"
 
 
@@ -29,6 +30,7 @@ def default_allowed_roots() -> list[Path]:
 
 class Settings(BaseModel):
     model: str = DEFAULT_MODEL
+    embed_model: str = DEFAULT_EMBED_MODEL
     base_url: str = DEFAULT_BASE_URL
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
@@ -84,6 +86,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
 
     env_map = {
         "DUMBLEDORE_MODEL": "model",
+        "DUMBLEDORE_EMBED_MODEL": "embed_model",
         "DUMBLEDORE_BASE_URL": "base_url",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
