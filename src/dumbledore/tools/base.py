@@ -21,6 +21,8 @@ class ToolResult(BaseModel):
     ok: bool
     output: str = ""
     error: str | None = None
+    # Extra data for the action log (never shown to the model).
+    undo: dict[str, Any] | None = None
 
 
 ArgsT = TypeVar("ArgsT", bound=BaseModel)

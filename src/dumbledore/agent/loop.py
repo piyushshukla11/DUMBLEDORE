@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from dumbledore.agent.policy import ApprovalCallback, Decision, check_permission
 from dumbledore.env.fingerprint import render as render_fingerprint
 from dumbledore.llm import ChatMessage
+from dumbledore.store.action_log import ActionLog
 from dumbledore.tools.base import Risk, ToolRegistry, ToolResult
 
 
@@ -145,6 +146,7 @@ async def run_agent(
     on_event: EventCallback | None = None,
     max_steps: int = 6,
     auto_run_safe: bool = False,
+    action_log: ActionLog | None = None,
 ) -> AgentResult:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
@@ -154,6 +156,30 @@ async def run_agent(
         ChatMessage(role="user", content=question),
     ]
     events: list[ToolCallEvent] = []
+
+    def log_action(
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        risk: str,
+        decision: str,
+        approved: bool,
+        result: ToolResult | None = None,
+        note: str = "",
+    ) -> None:
+        if action_log is None:
+            return
+        action_log.record(
+            tool=tool_name,
+            args=args,
+            risk=risk,
+            decision=decision,
+            approved=approved,
+            ok=bool(result and result.ok),
+            error=(result.error if result else None) or note or None,
+            summary=(result.output if result else "") or "",
+            undo=result.undo if result else None,
+        )
 
     for step_num in range(1, max_steps + 1):
         step, raw, parse_error = await _request_step(llm, messages)
@@ -177,6 +203,14 @@ async def run_agent(
         tool = registry.get(step.tool)
         if tool is None:
             known = ", ".join(t.name for t in registry.list_tools()) or "none"
+            log_action(
+                step.tool,
+                step.args,
+                risk="unknown",
+                decision="unknown_tool",
+                approved=False,
+                note="unknown tool",
+            )
             messages.append(
                 ChatMessage(
                     role="user",
@@ -188,6 +222,14 @@ async def run_agent(
         try:
             validated_args = tool.args_model.model_validate(step.args)
         except ValidationError as exc:
+            log_action(
+                tool.name,
+                step.args,
+                risk=tool.risk.value,
+                decision="invalid_args",
+                approved=False,
+                note="invalid arguments",
+            )
             messages.append(
                 ChatMessage(
                     role="user",
@@ -212,6 +254,14 @@ async def run_agent(
                 approved=False,
             )
             events.append(event)
+            log_action(
+                tool.name,
+                validated_args.model_dump(),
+                risk=tool.risk.value,
+                decision=decision.value,
+                approved=False,
+                note=f"denied ({decision.value})",
+            )
             if on_event is not None:
                 on_event(event)
             messages.append(
@@ -235,6 +285,14 @@ async def run_agent(
             result=result,
         )
         events.append(event)
+        log_action(
+            tool.name,
+            validated_args.model_dump(),
+            risk=tool.risk.value,
+            decision=decision.value,
+            approved=True,
+            result=result,
+        )
         if on_event is not None:
             on_event(event)
         messages.append(

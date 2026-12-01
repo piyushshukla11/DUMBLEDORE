@@ -58,7 +58,9 @@ def test_registry_register_lookup_and_schemas() -> None:
 def test_register_builtin_tools() -> None:
     registry = register_builtin_tools(ToolRegistry())
     names = [t.name for t in registry.list_tools()]
-    assert names == ["read_file", "list_dir", "run_command"]
+    assert names[:3] == ["read_file", "list_dir", "run_command"]
+    assert "write_file" not in names  # needs a data dir for backups
+    assert "commit_message" not in names  # needs a model
 
 
 def test_read_file_tool(tmp_path: Path) -> None:

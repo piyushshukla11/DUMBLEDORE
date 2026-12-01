@@ -31,9 +31,28 @@ from dumbledore.retrieval.search import ollama_embed_texts, search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import classify
 from dumbledore.shell import get_hook_script
+from dumbledore.store.action_log import ActionLog, parse_since
 from dumbledore.tools.base import Tool, ToolRegistry
 from dumbledore.tools.builtin import register_builtin_tools
+from dumbledore.tools.files import UndoError, undo_action
+from dumbledore.tools.git import (
+    BranchSummaryArgs,
+    BranchSummaryTool,
+    CommitMessageArgs,
+    CommitMessageTool,
+    ExplainDiffArgs,
+    ExplainDiffTool,
+)
+from dumbledore.tools.logs import (
+    JournalError,
+    analyze_lines,
+    explain_analysis,
+    read_journal,
+    read_log_lines,
+    render_analysis,
+)
 from dumbledore.tools.paths import PathAccessError
+from dumbledore.tools.summarize import read_text_for_summary, summarize_text
 
 app = typer.Typer(
     name="dumbledore",
@@ -62,7 +81,12 @@ def _make_client(settings: Settings) -> LLMClient:
 
 
 def _format_args(args: dict[str, Any]) -> str:
-    return ", ".join(f"{key}={value!r}" for key, value in args.items())
+    def short(value: Any) -> Any:
+        if isinstance(value, str) and len(value) > 200:
+            return value[:200] + f"... ({len(value)} chars)"
+        return value
+
+    return ", ".join(f"{key}={short(value)!r}" for key, value in args.items())
 
 
 def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
@@ -78,10 +102,19 @@ def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
 
 
 async def _run_ask(settings: Settings, question: str, console: Console) -> AgentResult:
+    async with _make_client(settings) as client:
+        return await _ask_with_client(settings, question, console, client)
+
+
+async def _ask_with_client(
+    settings: Settings, question: str, console: Console, client: LLMClient
+) -> AgentResult:
     registry = register_builtin_tools(
         ToolRegistry(),
         allowed_roots=settings.allowed_roots,
         data_dir=settings.data_dir,
+        llm=client,
+        context_tokens=settings.context_tokens,
     )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
@@ -105,15 +138,15 @@ async def _run_ask(settings: Settings, question: str, console: Console) -> Agent
             )
         return typer.confirm("Run this action?", default=False)
 
-    async with _make_client(settings) as client:
-        return await run_agent(
-            question,
-            llm=client,
-            registry=registry,
-            approve=approve,
-            on_event=lambda event: _print_tool_event(console, event),
-            auto_run_safe=settings.auto_run_safe,
-        )
+    return await run_agent(
+        question,
+        llm=client,
+        registry=registry,
+        approve=approve,
+        on_event=lambda event: _print_tool_event(console, event),
+        auto_run_safe=settings.auto_run_safe,
+        action_log=ActionLog(settings.data_dir),
+    )
 
 
 async def _run_doctor(settings: Settings) -> list[str]:
@@ -437,3 +470,189 @@ def fix(
         raise typer.Exit(code=1)
 
     console.print(result.answer)
+
+
+def _llm_failure(console: Console, settings: Settings, exc: LLMError) -> None:
+    if isinstance(exc, LLMConnectionError):
+        console.print(
+            f"[red]Could not connect to Ollama at {settings.base_url}.[/red] "
+            "Is Ollama running? Start it with: ollama serve"
+        )
+    else:
+        console.print(f"[red]Model request failed:[/red] {exc}")
+    raise typer.Exit(code=1)
+
+
+@app.command("log")
+def log_cmd(
+    tool: Annotated[str | None, typer.Option(help="Only show this tool.")] = None,
+    since: Annotated[
+        str | None, typer.Option(help="For example 30m, 2h or 1d.")
+    ] = None,
+    limit: Annotated[int, typer.Option(help="How many entries to show.")] = 20,
+) -> None:
+    """Show what Dumbledore has done, newest first."""
+    console = Console()
+    settings = load_settings()
+    since_ts = None
+    if since:
+        try:
+            since_ts = parse_since(since)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from None
+    records = ActionLog(settings.data_dir).list(
+        tool=tool, since_ts=since_ts, limit=limit
+    )
+    if not records:
+        console.print("No actions recorded.")
+        return
+    for rec in records:
+        when = datetime.fromtimestamp(rec.ts).strftime("%Y-%m-%d %H:%M:%S")
+        state = "ok" if rec.ok else "failed" if rec.approved else rec.decision
+        undone = " [undone]" if rec.undone_at else ""
+        undoable = " (undo available)" if rec.undo_json and not rec.undone_at else ""
+        console.print(
+            f"#{rec.id} {when} {rec.tool} [{rec.risk}] {state}{undone}{undoable}",
+            markup=False,
+            highlight=False,
+        )
+        console.print(f"    {rec.args_json}", markup=False, highlight=False)
+        if rec.summary or rec.error:
+            console.print(
+                f"    {rec.error or rec.summary}", markup=False, highlight=False
+            )
+
+
+@app.command()
+def undo(
+    action_id: int = typer.Argument(..., help="Id from `dumbledore log`."),
+) -> None:
+    """Undo a file change made by Dumbledore."""
+    console = Console()
+    settings = load_settings()
+    try:
+        message = undo_action(
+            ActionLog(settings.data_dir), action_id, settings.allowed_roots
+        )
+    except UndoError as exc:
+        console.print(f"[red]Not undone:[/red] {exc}", markup=True, highlight=False)
+        raise typer.Exit(code=1) from None
+    console.print(message, markup=False, highlight=False)
+
+
+@app.command()
+def summarize(
+    path: Annotated[Path, typer.Argument(help="File to summarize.")],
+    focus: Annotated[str | None, typer.Option(help="A question to focus on.")] = None,
+) -> None:
+    """Summarize a file with the local model."""
+    console = Console()
+    settings = load_settings()
+    try:
+        text = read_text_for_summary(str(path), settings.allowed_roots)
+    except (PathAccessError, OSError) as exc:
+        console.print(f"[red]{exc}[/red]", markup=False)
+        raise typer.Exit(code=1) from None
+
+    async def go() -> str:
+        async with _make_client(settings) as client:
+            return await summarize_text(
+                client,
+                text,
+                focus=focus,
+                context_tokens=settings.context_tokens,
+                name=path.name,
+            )
+
+    try:
+        console.print(asyncio.run(go()), markup=False, highlight=False)
+    except LLMError as exc:
+        _llm_failure(console, settings, exc)
+
+
+async def _run_git_draft(settings: Settings, tool_cls: type, args: Any) -> Any:
+    async with _make_client(settings) as client:
+        tool = tool_cls(client, settings.allowed_roots)
+        return await tool.run(args)
+
+
+def _print_draft(
+    console: Console, settings: Settings, tool_cls: type, args: Any
+) -> None:
+    try:
+        result = asyncio.run(_run_git_draft(settings, tool_cls, args))
+    except LLMError as exc:
+        _llm_failure(console, settings, exc)
+    if not result.ok:
+        console.print(f"[red]{result.error}[/red]", markup=False)
+        raise typer.Exit(code=1)
+    console.print(result.output, markup=False, highlight=False)
+
+
+@app.command("commit-msg")
+def commit_msg(
+    staged: Annotated[bool | None, typer.Option("--staged/--unstaged")] = None,
+) -> None:
+    """Draft a commit message for the current changes (does not commit)."""
+    _print_draft(
+        Console(), load_settings(), CommitMessageTool, CommitMessageArgs(staged=staged)
+    )
+
+
+@app.command("explain-diff")
+def explain_diff(
+    staged: Annotated[
+        bool, typer.Option("--staged", help="Explain staged changes.")
+    ] = False,
+) -> None:
+    """Explain the current changes in plain words."""
+    _print_draft(
+        Console(), load_settings(), ExplainDiffTool, ExplainDiffArgs(staged=staged)
+    )
+
+
+@app.command("branch-summary")
+def branch_summary() -> None:
+    """Summarize this branch since it left main."""
+    _print_draft(Console(), load_settings(), BranchSummaryTool, BranchSummaryArgs())
+
+
+@app.command("logs")
+def logs_cmd(
+    file: Annotated[Path | None, typer.Argument(help="Log file to analyze.")] = None,
+    journal: Annotated[str | None, typer.Option(help="systemd unit name.")] = None,
+    since: Annotated[
+        str, typer.Option(help="With --journal, e.g. '1 hour ago'.")
+    ] = "1 hour ago",
+) -> None:
+    """Find the patterns and likely causes in a log."""
+    console = Console()
+    settings = load_settings()
+    if (file is None) == (journal is None):
+        console.print("Give either a log file or --journal <unit>.")
+        raise typer.Exit(code=1)
+
+    async def load() -> tuple[list[str], bool]:
+        if journal is not None:
+            return await read_journal(journal, since)
+        return read_log_lines(str(file), settings.allowed_roots)
+
+    try:
+        lines, truncated = asyncio.run(load())
+    except (PathAccessError, JournalError, OSError) as exc:
+        console.print(f"[red]{exc}[/red]", markup=False)
+        raise typer.Exit(code=1) from None
+
+    text = render_analysis(analyze_lines(lines, truncated=truncated))
+    console.print(text, markup=False, highlight=False)
+
+    async def explain() -> str:
+        async with _make_client(settings) as client:
+            return await explain_analysis(client, text)
+
+    try:
+        console.print("\nLikely causes:", markup=False)
+        console.print(asyncio.run(explain()), markup=False, highlight=False)
+    except LLMError as exc:
+        console.print(f"(model unavailable: {exc})", markup=False)
