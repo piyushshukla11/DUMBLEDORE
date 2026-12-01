@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 from dumbledore.env.history import (
+    COMPACT_THRESHOLD,
     MAX_HISTORY_ENTRIES,
     MAX_OUTPUT_LINES,
+    HistoryEntry,
     append_history,
     history_file_path,
     latest_failure,
@@ -47,26 +51,66 @@ def test_output_truncation_to_200_lines(tmp_path: Path) -> None:
     assert lines[-1] == "line 299"
 
 
-def test_redact_secrets() -> None:
-    raw = (
-        "starting\n"
-        "password=supersecret\n"
-        "API_KEY: abc123\n"
-        "Authorization: Bearer xyz\n"
+def test_redact_secrets_all_patterns_in_command_and_output(tmp_path: Path) -> None:
+    samples = [
+        ("curl -H 'Authorization: Bearer tok_12345' https://x", "tok_12345"),
+        ("export GH=ghp_1234567890abcdefghij123456", "ghp_1234567890abcdefghij123456"),
+        ("export PAT=github_pat_abcdef123456", "github_pat_abcdef123456"),
+        ("AWS=AKIA1234567890ABCDEF", "AKIA1234567890ABCDEF"),
+        ("OPENAI=sk-proj1234567890abcdefghij", "sk-proj1234567890abcdefghij"),
+        ("SLACK=xoxb-12345-67890-abcdef", "xoxb-12345-67890-abcdef"),
+        ("git clone https://user:s3cr3t@github.com/a/b", "s3cr3t"),
+        ("mysql -u root -pMySecretPass db", "MySecretPass"),
+        ("cli --password mypass --token mytok", "mypass"),
+    ]
+    for raw, secret in samples:
+        redacted = redact_secrets(raw)
+        assert secret not in redacted
+        assert "[REDACTED]" in redacted
+
+    key_block = (
+        "before\n"
         "-----BEGIN RSA PRIVATE KEY-----\n"
         "MIIEowIBAAKCAQEA\n"
         "-----END RSA PRIVATE KEY-----\n"
-        "done\n"
+        "after"
     )
-    cleaned = redact_secrets(raw)
-    assert "supersecret" not in cleaned
-    assert "abc123" not in cleaned
-    assert "Bearer xyz" not in cleaned
+    cleaned = redact_secrets(key_block)
     assert "MIIEowIBAAKCAQEA" not in cleaned
-    assert "[REDACTED]" in cleaned
     assert "[REDACTED PRIVATE KEY]" in cleaned
-    assert "starting" in cleaned
-    assert "done" in cleaned
+    assert "before" in cleaned
+    assert "after" in cleaned
+
+    entry = append_history(
+        tmp_path,
+        command="mysql -u root -pMySecretPass db",
+        exit_code=1,
+        cwd=str(tmp_path),
+        output="Authorization: Bearer tok_12345",
+    )
+    assert "MySecretPass" not in entry.command
+    assert "tok_12345" not in entry.output
+
+
+def test_concurrent_appends_stay_valid_jsonl(tmp_path: Path) -> None:
+    worker = (
+        "from pathlib import Path; "
+        "from dumbledore.env.history import append_history; "
+        f"d = Path({str(tmp_path)!r}); "
+        "[append_history(d, command=f'cmd_{i}', exit_code=0, cwd='.') for i in range(50)]"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-c", worker])
+        for _ in range(4)
+    ]
+    for proc in procs:
+        assert proc.wait(timeout=15) == 0
+
+    lines = history_file_path(tmp_path).read_text(encoding="utf-8").splitlines()
+    assert 1 <= len(lines) <= COMPACT_THRESHOLD
+    for line in lines:
+        HistoryEntry.model_validate_json(line)
+    assert len(load_history(tmp_path)) == MAX_HISTORY_ENTRIES
 
 
 def test_latest_failure_offset(tmp_path: Path) -> None:

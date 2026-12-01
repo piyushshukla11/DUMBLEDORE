@@ -1,22 +1,45 @@
 from __future__ import annotations
 
-import json
+import fcntl
 import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
 MAX_HISTORY_ENTRIES = 50
+COMPACT_THRESHOLD = 100
 MAX_OUTPUT_LINES = 200
 
-_SECRET_LINE_RE = re.compile(
-    r"(?i)(password|passwd|token|secret|api[_-]?key|authorization)\s*[=:]"
-)
 _PRIVATE_KEY_BLOCK_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
     re.DOTALL,
+)
+_INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)\S+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED]"),
+    (re.compile(r"github_pat_\w+"), "[REDACTED]"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED]"),
+    (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
+    (re.compile(r"xox[abprs]-[\w-]+"), "[REDACTED]"),
+    (re.compile(r"(://[^:/@\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
+    (
+        re.compile(
+            r"((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(--?(?:password|passwd|token|secret|api[-_]?key)(?:=|\s+))\S+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+    (re.compile(r"(?<!\S)(-p)[^\s-]+"), r"\1[REDACTED]"),
 )
 
 
@@ -32,13 +55,9 @@ def redact_secrets(text: str) -> str:
     if not text:
         return ""
     cleaned = _PRIVATE_KEY_BLOCK_RE.sub("[REDACTED PRIVATE KEY]", text)
-    lines: list[str] = []
-    for line in cleaned.splitlines():
-        if _SECRET_LINE_RE.search(line):
-            lines.append("[REDACTED]")
-        else:
-            lines.append(line)
-    return "\n".join(lines)
+    for pattern, replacement in _INLINE_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
+    return cleaned
 
 
 def _truncate_lines(text: str, max_lines: int = MAX_OUTPUT_LINES) -> str:
@@ -49,7 +68,7 @@ def _truncate_lines(text: str, max_lines: int = MAX_OUTPUT_LINES) -> str:
 
 
 def history_file_path(data_dir: Path) -> Path:
-    return data_dir / "history.json"
+    return data_dir / "history.jsonl"
 
 
 def load_history(data_dir: Path) -> list[HistoryEntry]:
@@ -57,18 +76,39 @@ def load_history(data_dir: Path) -> list[HistoryEntry]:
     if not path.is_file():
         return []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
         return []
-    if not isinstance(raw, list):
-        return []
+
     entries: list[HistoryEntry] = []
-    for item in raw:
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
         try:
-            entries.append(HistoryEntry.model_validate(item))
+            entries.append(HistoryEntry.model_validate_json(stripped))
         except ValidationError:
-            pass
-    return entries
+            continue
+    return entries[-MAX_HISTORY_ENTRIES:]
+
+
+def _compact_locked(path: Path, data_dir: Path) -> None:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    if len(lines) <= COMPACT_THRESHOLD:
+        return
+
+    kept = [ln for ln in lines if ln.strip()][-MAX_HISTORY_ENTRIES:]
+    payload = ("\n".join(kept) + "\n") if kept else ""
+
+    fd, tmp_name = tempfile.mkstemp(dir=data_dir, prefix=".history.", suffix=".tmp")
+    try:
+        os.write(fd, payload.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp_name, path)
 
 
 def append_history(
@@ -81,27 +121,28 @@ def append_history(
     timestamp: str | None = None,
 ) -> HistoryEntry:
     data_dir.mkdir(parents=True, exist_ok=True)
-    sanitized_output = _truncate_lines(redact_secrets(output))
     entry = HistoryEntry(
-        command=command,
+        command=redact_secrets(command),
         exit_code=exit_code,
         cwd=cwd,
         timestamp=timestamp or datetime.now(UTC).isoformat(),
-        output=sanitized_output,
+        output=_truncate_lines(redact_secrets(output)),
     )
 
-    entries = load_history(data_dir)
-    entries.append(entry)
-    entries = entries[-MAX_HISTORY_ENTRIES:]
-
     path = history_file_path(data_dir)
-    payload = json.dumps([e.model_dump() for e in entries], indent=2)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    line_bytes = (entry.model_dump_json() + "\n").encode("utf-8")
+
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        os.write(fd, payload.encode("utf-8"))
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            os.write(fd, line_bytes)
+            _compact_locked(path, data_dir)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
-    os.chmod(path, 0o600)
+
     return entry
 
 
