@@ -19,11 +19,16 @@ def default_config_file() -> Path:
     return Path.home() / ".config" / "dumbledore" / "config.toml"
 
 
+def default_allowed_roots() -> list[Path]:
+    return [Path.cwd().resolve()]
+
+
 class Settings(BaseModel):
     model: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
+    allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
     timeout: float = Field(default=60.0, gt=0)
 
     @field_validator("base_url")
@@ -35,6 +40,14 @@ class Settings(BaseModel):
     @classmethod
     def _expand_path(cls, value: str | Path) -> Path:
         return Path(value).expanduser()
+
+    @field_validator("allowed_roots", mode="before")
+    @classmethod
+    def _normalize_roots(cls, value: list[str | Path] | str) -> list[Path]:
+        if isinstance(value, str):
+            parts = [p for p in value.split(os.pathsep) if p]
+            return [Path(p).expanduser().resolve() for p in parts]
+        return [Path(p).expanduser().resolve() for p in value]
 
 
 def _read_toml(path: Path) -> dict[str, Any]:
@@ -68,6 +81,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_MODEL": "model",
         "DUMBLEDORE_BASE_URL": "base_url",
         "DUMBLEDORE_DATA_DIR": "data_dir",
+        "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_TIMEOUT": "timeout",
     }
     for env_key, field_name in env_map.items():

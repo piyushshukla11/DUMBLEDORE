@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import sys
+from pathlib import Path
+
 import httpx
 import pytest
 from typer.testing import CliRunner
@@ -85,7 +89,7 @@ def test_ask_success_and_connection_error(monkeypatch: pytest.MonkeyPatch) -> No
     def ok_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "42"}}]},
+            json={"choices": [{"message": {"content": json.dumps({"answer": "42"})}}]},
         )
 
     monkeypatch.setattr(
@@ -116,3 +120,80 @@ def test_ask_success_and_connection_error(monkeypatch: pytest.MonkeyPatch) -> No
     fail_result = runner.invoke(app, ["ask", "answer?"])
     assert fail_result.exit_code == 1
     assert "Could not connect to Ollama" in fail_result.stdout
+
+
+def test_ask_shows_tool_events_and_command_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = tmp_path / "info.txt"
+    sample.write_text("alpha", encoding="utf-8")
+    cmd = f'"{sys.executable}" -c "print(\'cli_ok\')"'
+
+    scripted = [
+        json.dumps({"tool": "read_file", "args": {"path": str(sample)}}),
+        json.dumps({"tool": "run_command", "args": {"command": cmd}}),
+        json.dumps({"answer": "Finished both steps."}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reply = scripted.pop(0)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": reply}}]},
+        )
+
+    monkeypatch.setattr(
+        "dumbledore.cli.load_settings",
+        lambda: Settings(allowed_roots=[tmp_path]),
+    )
+    monkeypatch.setattr(
+        "dumbledore.cli._make_client",
+        lambda settings: LLMClient(
+            base_url=settings.base_url,
+            model=settings.model,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    result = runner.invoke(app, ["ask", "check file and run"], input="y\n")
+    assert result.exit_code == 0
+    assert "read_file" in result.stdout
+    assert "allowed" in result.stdout
+    assert "Proposed command" in result.stdout
+    assert "cli_ok" in result.stdout
+    assert "approved" in result.stdout
+    assert "Finished both steps." in result.stdout
+
+
+def test_ask_denied_command_via_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "denied.txt"
+    cmd = f'"{sys.executable}" -c "open({str(marker)!r}, \'w\').write(\'no\')"'
+    scripted = [
+        json.dumps({"tool": "run_command", "args": {"command": cmd}}),
+        json.dumps({"answer": "Did not run it."}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reply = scripted.pop(0)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": reply}}]},
+        )
+
+    monkeypatch.setattr(
+        "dumbledore.cli._make_client",
+        lambda settings: LLMClient(
+            base_url=settings.base_url,
+            model=settings.model,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    result = runner.invoke(app, ["ask", "create file"], input="n\n")
+    assert result.exit_code == 0
+    assert marker.exists() is False
+    assert "Proposed command" in result.stdout
+    assert "denied" in result.stdout
+    assert "Did not run it." in result.stdout

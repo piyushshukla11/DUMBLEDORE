@@ -23,6 +23,7 @@ def test_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.base_url == DEFAULT_BASE_URL
     assert settings.data_dir == tmp_path / ".local" / "share" / "dumbledore"
     assert settings.config_file == tmp_path / ".config" / "dumbledore" / "config.toml"
+    assert settings.allowed_roots == [Path.cwd().resolve()]
 
 
 def test_load_from_toml_and_env_override(
@@ -38,10 +39,12 @@ def test_load_from_toml_and_env_override(
     )
     monkeypatch.setenv("DUMBLEDORE_CONFIG_FILE", str(cfg))
     monkeypatch.setenv("DUMBLEDORE_MODEL", "qwen2.5:14b")
+    monkeypatch.setenv("DUMBLEDORE_ALLOWED_ROOTS", f"{tmp_path}:/tmp")
 
     settings = load_settings()
     assert settings.model == "qwen2.5:14b"
     assert settings.base_url == "http://localhost:11434/v1"
     assert settings.data_dir == tmp_path / "data"
     assert settings.config_file == cfg
+    assert settings.allowed_roots == [tmp_path.resolve(), Path("/tmp").resolve()]
     assert settings.timeout == 30.0

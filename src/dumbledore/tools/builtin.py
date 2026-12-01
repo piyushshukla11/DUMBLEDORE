@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
+from dumbledore.tools.paths import PathAccessError, validate_path
+
+MAX_COMMAND_OUTPUT_CHARS = 20_000
+
+# Optional safety classifier hook: returns a rejection reason, or None if allowed.
+SafetyHook = Callable[[str], str | None]
+
+
+class ReadFileArgs(BaseModel):
+    path: str = Field(..., min_length=1)
+    max_bytes: int = Field(default=64_000, gt=0, le=512_000)
+
+
+class ReadFileTool(Tool[ReadFileArgs]):
+    name = "read_file"
+    description = "Read a UTF-8 text file from disk."
+    args_model = ReadFileArgs
+    risk = Risk.READ
+
+    def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
+        self._allowed_roots = (
+            list(allowed_roots) if allowed_roots is not None else [Path.cwd()]
+        )
+
+    async def run(self, args: ReadFileArgs) -> ToolResult:
+        try:
+            target = validate_path(args.path, self._allowed_roots)
+        except PathAccessError as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+        if not target.exists():
+            return ToolResult(ok=False, error=f"File not found: {target}")
+        if not target.is_file():
+            return ToolResult(ok=False, error=f"Not a regular file: {target}")
+
+        try:
+            with target.open("rb") as handle:
+                raw = handle.read(args.max_bytes + 1)
+        except OSError as exc:
+            return ToolResult(ok=False, error=f"Failed to read {target}: {exc}")
+
+        truncated = len(raw) > args.max_bytes
+        text = raw[: args.max_bytes].decode("utf-8", errors="replace")
+        if truncated:
+            text += f"\n[truncated at {args.max_bytes} bytes]"
+        return ToolResult(ok=True, output=text)
+
+
+class ListDirArgs(BaseModel):
+    path: str = "."
+
+
+class ListDirTool(Tool[ListDirArgs]):
+    name = "list_dir"
+    description = "List entries in a directory."
+    args_model = ListDirArgs
+    risk = Risk.READ
+
+    def __init__(self, allowed_roots: Sequence[Path] | None = None) -> None:
+        self._allowed_roots = (
+            list(allowed_roots) if allowed_roots is not None else [Path.cwd()]
+        )
+
+    async def run(self, args: ListDirArgs) -> ToolResult:
+        try:
+            target = validate_path(args.path, self._allowed_roots)
+        except PathAccessError as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+        if not target.exists():
+            return ToolResult(ok=False, error=f"Directory not found: {target}")
+        if not target.is_dir():
+            return ToolResult(ok=False, error=f"Not a directory: {target}")
+
+        try:
+            entries = sorted(target.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            return ToolResult(ok=False, error=f"Failed to list {target}: {exc}")
+
+        lines = [f"{entry.name}/" if entry.is_dir() else entry.name for entry in entries]
+        return ToolResult(ok=True, output="\n".join(lines))
+
+
+class RunCommandArgs(BaseModel):
+    command: str = Field(..., min_length=1)
+    timeout: float = Field(default=30.0, gt=0, le=300.0)
+    cwd: str | None = None
+
+
+def _cap_output(text: str, max_chars: int = MAX_COMMAND_OUTPUT_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    head = max_chars // 2
+    tail = max_chars - head
+    omitted = len(text) - max_chars
+    return f"{text[:head]}\n[truncated {omitted} characters]\n{text[-tail:]}"
+
+
+class RunCommandTool(Tool[RunCommandArgs]):
+    name = "run_command"
+    description = "Run a shell command and return its output."
+    args_model = RunCommandArgs
+    risk = Risk.WRITE
+
+    def __init__(self, safety_hook: SafetyHook | None = None) -> None:
+        self._safety_hook = safety_hook
+
+    async def run(self, args: RunCommandArgs) -> ToolResult:
+        # SAFETY HOOK: deterministic safety classifier plugs in here before execution.
+        if self._safety_hook is not None:
+            reason = self._safety_hook(args.command)
+            if reason is not None:
+                return ToolResult(ok=False, error=f"Blocked by safety hook: {reason}")
+
+        cwd = str(Path(args.cwd).expanduser()) if args.cwd else None
+        try:
+            proc = await asyncio.create_subprocess_shell(
+                args.command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=cwd,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return ToolResult(ok=False, error=f"Failed to start command: {exc}")
+
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                proc.communicate(),
+                timeout=args.timeout,
+            )
+        except TimeoutError:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            return ToolResult(
+                ok=False,
+                error=f"Command timed out after {args.timeout}s",
+            )
+
+        stdout = stdout_bytes.decode("utf-8", errors="replace")
+        stderr = stderr_bytes.decode("utf-8", errors="replace")
+        parts = [part for part in (stdout.rstrip(), stderr.rstrip()) if part]
+        output = _cap_output("\n".join(parts))
+
+        if proc.returncode != 0:
+            return ToolResult(
+                ok=False,
+                output=output,
+                error=f"Command exited with code {proc.returncode}",
+            )
+        return ToolResult(ok=True, output=output)
+
+
+def register_builtin_tools(
+    registry: ToolRegistry,
+    *,
+    allowed_roots: Sequence[Path] | None = None,
+    safety_hook: SafetyHook | None = None,
+) -> ToolRegistry:
+    registry.register(ReadFileTool(allowed_roots=allowed_roots))
+    registry.register(ListDirTool(allowed_roots=allowed_roots))
+    registry.register(RunCommandTool(safety_hook=safety_hook))
+    return registry
