@@ -253,3 +253,42 @@ def test_duplicate_tool_names_inside_a_plugin_are_a_problem(env) -> None:
 
 def test_plugin_tool_marker() -> None:
     assert PluginTool.is_plugin is True
+
+
+def test_plugin_calls_are_recorded_in_the_action_log(env) -> None:
+    import json
+
+    from dumbledore.agent.loop import run_agent
+    from dumbledore.store.action_log import ActionLog
+
+    folder, data, state, tmp = env
+    install(folder, state)
+    registry = ToolRegistry()
+    register_plugins(registry, folder, state, allowed_roots=[tmp], data_dir=data)
+    log = ActionLog(data)
+
+    class Scripted:
+        def __init__(self) -> None:
+            self.replies = [
+                {"tool": "demo__echo", "args": {"text": "hello"}},
+                {"tool": "demo__echo", "args": {"text": "again"}},
+                {"answer": "done"},
+            ]
+
+        async def chat(self, messages, **kw) -> str:
+            return json.dumps(self.replies.pop(0))
+
+    answers = iter([True, False])
+
+    async def approve(tool, args) -> bool:
+        return next(answers)
+
+    asyncio.run(
+        run_agent(
+            "go", llm=Scripted(), registry=registry, approve=approve, action_log=log
+        )
+    )
+    rows = log.list()
+    assert [r.tool for r in rows] == ["demo__echo", "demo__echo"]
+    assert [r.approved for r in rows] == [False, True]  # newest first
+    assert rows[1].undo_json is None  # the plugin's fake undo record was dropped
