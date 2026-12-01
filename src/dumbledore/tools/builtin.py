@@ -224,5 +224,7 @@ def register_builtin_tools(
     registry.register(ListDirTool(allowed_roots=allowed_roots))
     registry.register(RunCommandTool(allowed_roots=allowed_roots))
     if data_dir is not None:
-        registry.register(SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots))
+        registry.register(
+            SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots)
+        )
     return registry

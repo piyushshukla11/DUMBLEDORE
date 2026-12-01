@@ -15,7 +15,19 @@ _CODE_DEF_RE = re.compile(
 )
 
 _MARKDOWN_EXTS = {".md", ".markdown"}
-_CODE_EXTS = {".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".h", ".cpp", ".hpp"}
+_CODE_EXTS = {
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+}
 
 
 class Chunk(BaseModel):

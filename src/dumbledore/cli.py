@@ -234,7 +234,9 @@ def index_update() -> None:
             total_removed += stats.removed
     finally:
         store.close()
-    console.print(f"Updated {len(roots)} root(s): {total_indexed} indexed, {total_removed} removed.")
+    console.print(
+        f"Updated {len(roots)} root(s): {total_indexed} indexed, {total_removed} removed."
+    )
 
 
 @index_app.command("remove")
@@ -284,12 +286,16 @@ def find_cmd(
         store.close()
 
     if not response.used_semantic:
-        console.print("[dim]Semantic embeddings unavailable; using keyword search.[/dim]")
+        console.print(
+            "[dim]Semantic embeddings unavailable; using keyword search.[/dim]"
+        )
     if not response.results:
         console.print("No matching files found.")
         return
     for res in response.results:
-        console.print(f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}")
+        console.print(
+            f"[cyan]{res.path}:{res.start_line}-{res.end_line}[/cyan] {res.snippet}"
+        )
 
 
 @app.command()
@@ -368,7 +374,9 @@ def hook_record(
             size = handle.tell()
             handle.seek(max(0, size - max_bytes))
             output = handle.read(max_bytes).decode("utf-8", errors="replace")
-    timestamp = datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
+    timestamp = (
+        datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
+    )
     append_history(
         settings.data_dir,
         command=cmd,
@@ -429,4 +437,3 @@ def fix(
         raise typer.Exit(code=1)
 
     console.print(result.answer)
-

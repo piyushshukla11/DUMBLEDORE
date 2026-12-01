@@ -228,7 +228,9 @@ class IndexStore:
     def status(self) -> IndexStatus:
         roots = self.list_roots()
         file_count = int(self._conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
-        chunk_count = int(self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+        chunk_count = int(
+            self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        )
         embedded_count = int(
             self._conn.execute(
                 "SELECT COUNT(*) FROM chunks WHERE embedding IS NOT NULL"

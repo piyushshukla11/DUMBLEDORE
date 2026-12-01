@@ -131,7 +131,11 @@ async def index_directory(
             continue
 
         existing = store.get_file(file_str)
-        if existing is not None and existing["mtime"] == st.st_mtime and existing["size"] == st.st_size:
+        if (
+            existing is not None
+            and existing["mtime"] == st.st_mtime
+            and existing["size"] == st.st_size
+        ):
             stats.skipped += 1
             continue
 
