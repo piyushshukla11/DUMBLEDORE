@@ -8,6 +8,8 @@ Status: early development.
 
 - `dumbledore ask "<question>"`: ReAct tool-calling loop over local files and shell commands with rich output and explicit approval prompts.
 - `dumbledore doctor`: checks Ollama reachability and model availability.
+- `dumbledore index add <dir>` / `status` / `update` / `remove`: indexes files inside `allowed_roots` into SQLite FTS5 with secret redaction.
+- `dumbledore find "<query>"`: hybrid BM25 + optional Ollama embedding search (silently falls back to keyword-only when embeddings are unavailable).
 - `dumbledore hook print <bash|zsh|fish>`: prints shell hook snippets (and the `dw` output-capture wrapper) for recording command history.
 - `dumbledore fix [--last N]`: explains the last failed command and proposes a fix through the safety classifier and approval flow.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
@@ -46,6 +48,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | Setting | Env Variable | Default |
 |---|---|---|
 | `model` | `DUMBLEDORE_MODEL` | `qwen2.5:7b` |
+| `embed_model` | `DUMBLEDORE_EMBED_MODEL` | `nomic-embed-text` |
 | `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
 | `data_dir` | `DUMBLEDORE_DATA_DIR` | `~/.local/share/dumbledore` |
 | `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |
@@ -59,13 +62,11 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 src/dumbledore/
   agent/      # ReAct loop and permission policy
   env/        # System fingerprint and command history ring buffer
-  retrieval/  # File indexing and search
-  safety/     # Deterministic shell command classifier
+  retrieval/  # File indexing and hybrid search
+  safety/     # Deterministic shell command classifier and redaction
   shell/      # bash, zsh, and fish hook scripts
-  store/      # Local storage
   tools/      # Tool registry, path scope, and builtin tools
 tests/        # Offline pytest suite
-evals/        # Evaluation cases
 ```
 
 ## Development
@@ -82,7 +83,7 @@ ruff format --check .
 - [x] ReAct agent loop and approval policy
 - [x] Deterministic shell command safety classifier
 - [x] System fingerprint, shell hooks, and `dumbledore fix`
-- [ ] File indexing and hybrid search
+- [x] File indexing and hybrid search
 - [ ] Git helper, log analysis, and undoable action log
 - [ ] Commitment capture and reminders
 

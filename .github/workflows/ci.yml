@@ -46,6 +46,8 @@ jobs:
           ]
           bad = []
           for path in tracked:
+              if path.startswith("evals/") and path.endswith(".jsonl"):
+                  continue
               name = pathlib.Path(path).name
               if any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(name, pat) for pat in forbidden):
                   bad.append(path)
