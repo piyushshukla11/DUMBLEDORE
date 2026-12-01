@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -205,6 +206,10 @@ def hook_record(
             help="Optional file containing captured command output.",
         ),
     ] = None,
+    ts: Annotated[
+        int | None,
+        typer.Option("--ts", help="Unix epoch timestamp when command finished."),
+    ] = None,
 ) -> None:
     """Record a command execution into the local history ring buffer."""
     settings = load_settings()
@@ -216,12 +221,14 @@ def hook_record(
             size = handle.tell()
             handle.seek(max(0, size - max_bytes))
             output = handle.read(max_bytes).decode("utf-8", errors="replace")
+    timestamp = datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts is not None else None
     append_history(
         settings.data_dir,
         command=cmd,
         exit_code=exit_code,
         cwd=cwd,
         output=output,
+        timestamp=timestamp,
     )
 
 

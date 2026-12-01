@@ -18,7 +18,7 @@ _PRIVATE_KEY_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 _INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(Bearer\s+)\S+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(Bearer\s+)[^\s'\"]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED]"),
     (re.compile(r"github_pat_\w+"), "[REDACTED]"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED]"),
@@ -27,18 +27,26 @@ _INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(://[^:/@\s]+:)[^@\s]+(@)"), r"\1[REDACTED]\2"),
     (
         re.compile(
-            r"((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+",
+            r"(\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIAL)[A-Z0-9_]*=)[^\s'\"]+",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
     ),
     (
         re.compile(
-            r"(--?(?:password|passwd|token|secret|api[-_]?key)(?:=|\s+))\S+",
+            r"((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)[^\s'\"]+",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
     ),
+    (
+        re.compile(
+            r"(--?(?:password|passwd|token|secret|api[-_]?key)(?:=|\s+))[^\s'\"]+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+    (re.compile(r"((?:--user|-u)\s+[^:\s'\"]+:)\S+"), r"\1[REDACTED]"),
     (re.compile(r"(?<!\S)(-p)[^\s-]+"), r"\1[REDACTED]"),
 )
 
@@ -89,6 +97,7 @@ def load_history(data_dir: Path) -> list[HistoryEntry]:
             entries.append(HistoryEntry.model_validate_json(stripped))
         except ValidationError:
             continue
+    entries.sort(key=lambda e: e.timestamp)
     return entries[-MAX_HISTORY_ENTRIES:]
 
 
