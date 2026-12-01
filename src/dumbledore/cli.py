@@ -42,6 +42,7 @@ from dumbledore.llm import (
     LLMError,
     LLMTimeoutError,
 )
+from dumbledore.onboarding import PullProgress, write_starter_config
 from dumbledore.reminders.parse import extract_commitment, parse_when
 from dumbledore.reminders.scheduler import check_due, watch
 from dumbledore.retrieval.indexer import index_directory
@@ -1250,3 +1251,71 @@ def voice_listen(
         raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         console.print("Stopped listening.")
+
+
+@app.command()
+def init(
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Say yes to every question.")
+    ] = False,
+) -> None:
+    """First-run setup: check the machine, fetch missing models, write a settings file."""
+    console = Console()
+    settings = load_settings()
+    console.print("Checking your setup...\n")
+
+    try:
+        models = asyncio.run(_run_doctor(settings))
+    except LLMError:
+        console.print(
+            f"Ollama is not reachable at {settings.base_url}.\n"
+            "Install it from https://ollama.com, start it with `ollama serve`, then run "
+            "`dumbledore init` again.",
+            markup=False,
+        )
+        _print_checks(console, local_checks(settings))
+        raise typer.Exit(code=1) from None
+
+    checks = [*check_models(settings, models), *local_checks(settings)]
+    _print_checks(console, checks)
+
+    for check in checks:
+        if check.name in {
+            "Chat model",
+            "Search embeddings",
+            "Vision model",
+        } and check.hint.startswith("ollama pull "):
+            name = check.hint.removeprefix("ollama pull ")
+            if not (yes or typer.confirm(f"Download {name} now?", default=True)):
+                continue
+            progress = PullProgress()
+
+            async def pull(model: str = name, tracker: PullProgress = progress) -> None:
+                async with _make_client(settings) as client:
+                    async for message in client.pull_model(model):
+                        line = tracker.line(message)
+                        if line:
+                            console.print(f"  {model} {line}", markup=False)
+
+            try:
+                asyncio.run(pull())
+            except LLMError as exc:
+                console.print(f"Could not download {name}: {exc}", markup=False)
+                raise typer.Exit(code=1) from None
+
+    if not settings.config_file.exists() and (
+        yes
+        or typer.confirm(
+            f"Create a settings file at {settings.config_file}?", default=True
+        )
+    ):
+        write_starter_config(settings.config_file)
+        console.print(f"Wrote {settings.config_file}", markup=False)
+
+    console.print(
+        "\nAll set. Try:\n"
+        '  dumbledore ask "what files are in this folder?"\n'
+        '  dumbledore index add .   # then: dumbledore find "something"\n'
+        '  dumbledore remind capture "I\'ll review the PR by friday"',
+        markup=False,
+    )
