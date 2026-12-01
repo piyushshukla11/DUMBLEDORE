@@ -8,11 +8,23 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from dumbledore.agent.loop import ChatClient
 from dumbledore.retrieval.search import search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
+from dumbledore.tools.files import MoveFileTool, WriteFileTool
+from dumbledore.tools.git import (
+    BranchSummaryTool,
+    CommitMessageTool,
+    ExplainDiffTool,
+    GitDiffTool,
+    GitLogTool,
+    GitStatusTool,
+)
+from dumbledore.tools.logs import AnalyzeLogTool
 from dumbledore.tools.paths import PathAccessError, validate_path
+from dumbledore.tools.summarize import SummarizeTool
 
 MAX_COMMAND_OUTPUT_CHARS = 20_000
 
@@ -219,6 +231,8 @@ def register_builtin_tools(
     *,
     allowed_roots: Sequence[Path] | None = None,
     data_dir: Path | None = None,
+    llm: ChatClient | None = None,
+    context_tokens: int = 6000,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -227,4 +241,17 @@ def register_builtin_tools(
         registry.register(
             SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots)
         )
+    roots = list(allowed_roots) if allowed_roots is not None else [Path.cwd()]
+    if data_dir is not None:
+        registry.register(WriteFileTool(roots, data_dir))
+        registry.register(MoveFileTool(roots, data_dir))
+    registry.register(GitStatusTool(roots))
+    registry.register(GitDiffTool(roots))
+    registry.register(GitLogTool(roots))
+    registry.register(AnalyzeLogTool(llm, roots))
+    if llm is not None:
+        registry.register(SummarizeTool(llm, roots, context_tokens))
+        registry.register(CommitMessageTool(llm, roots))
+        registry.register(ExplainDiffTool(llm, roots))
+        registry.register(BranchSummaryTool(llm, roots))
     return registry
