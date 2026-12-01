@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 import stat
@@ -70,7 +71,7 @@ def _log_result(log: ActionLog, tool: str, result) -> int:
 
 
 def test_db_and_backup_dir_are_private(env) -> None:
-    _, data, log = env
+    _, _, log = env
     assert stat.S_IMODE(log.db_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(log.backup_dir.stat().st_mode) == 0o700
 
@@ -338,7 +339,7 @@ def test_undo_respects_roots_and_tampered_backup(env, tmp_path: Path) -> None:
 
 
 def test_undo_rejects_bad_backup_token(env) -> None:
-    root, data, log = env
+    root, _, log = env
     target = root / "f.txt"
     target.write_text("orig")
     undo = {
@@ -347,7 +348,7 @@ def test_undo_rejects_bad_backup_token(env) -> None:
         "existed": True,
         "backup": "../../etc",
         "backup_sha": "x",
-        "after_sha": __import__("hashlib").sha256(b"orig").hexdigest(),
+        "after_sha": hashlib.sha256(b"orig").hexdigest(),
     }
     rid = log.record(
         tool="write_file",

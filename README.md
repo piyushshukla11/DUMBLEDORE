@@ -12,6 +12,10 @@ Status: early development.
 - `dumbledore find "<query>"`: hybrid BM25 + optional Ollama embedding search (silently falls back to keyword-only when embeddings are unavailable).
 - `dumbledore hook print <bash|zsh|fish>`: prints shell hook snippets (and the `dw` output-capture wrapper) for recording command history.
 - `dumbledore fix [--last N]`: explains the last failed command and proposes a fix through the safety classifier and approval flow.
+- `dumbledore log` / `undo <id>`: every tool call is recorded (secrets redacted). File edits made by `write_file` and `move_file` keep a backup and can be undone, unless the file changed since.
+- `dumbledore summarize <file> [--focus "..."]`: summarizes large files in parts.
+- `dumbledore commit-msg`, `explain-diff [--staged]`, `branch-summary`: read-only git helpers that draft text and never commit.
+- `dumbledore logs <file>` or `logs --journal <unit>`: groups log lines into templates (Drain) and explains the likely causes.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -60,6 +64,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `allowed_roots` | `DUMBLEDORE_ALLOWED_ROOTS` | `[cwd]` (empty if `~` or `/`) |
 | `auto_run_safe` | `DUMBLEDORE_AUTO_RUN_SAFE` | `false` |
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
+| `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 
 ## Project Layout
 
@@ -70,6 +75,7 @@ src/dumbledore/
   retrieval/  # File indexing and hybrid search
   safety/     # Deterministic shell command classifier and redaction
   shell/      # bash, zsh, and fish hook scripts
+  store/      # Action log (SQLite, append-only)
   tools/      # Tool registry, path scope, and builtin tools
 tests/        # Offline pytest suite
 ```
@@ -89,7 +95,7 @@ ruff format --check .
 - [x] Deterministic shell command safety classifier
 - [x] System fingerprint, shell hooks, and `dumbledore fix`
 - [x] File indexing and hybrid search
-- [ ] Git helper, log analysis, and undoable action log
+- [x] Git helper, log analysis, summarization, and undoable action log
 - [ ] Commitment capture and reminders
 
 ## AI assistance
