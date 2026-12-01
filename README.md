@@ -41,6 +41,11 @@ eval "$(dumbledore hook print bash)"
 - **Allowed folders**: file tools (`read_file`, `list_dir`) only access paths inside `allowed_roots` (defaulting to the current project directory, never `~` or `/`) and block sensitive files (`.env`, SSH keys, cloud credentials, browser profiles).
 - **Untrusted tool output**: tool and shell outputs are wrapped in `<tool_output>` delimiters with tag escaping so file or command output cannot inject instructions.
 
+## Known limits
+
+- Pattern-based redaction cannot catch free-form secrets, for example "the password is hunter2" written in prose. Only index project folders you are happy to have searched.
+- Local models can be wrong. Always read a proposed command before approving it.
+
 ## Configuration
 
 Settings load from `~/.config/dumbledore/config.toml` and can be overridden with environment variables:
