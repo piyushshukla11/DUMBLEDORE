@@ -19,6 +19,14 @@ from dumbledore.agent.loop import (
 )
 from dumbledore.agent.policy import Decision
 from dumbledore.config import Settings, load_settings
+from dumbledore.desktop.capture import (
+    CaptureError,
+    Region,
+    capture_screen,
+    clean_captures,
+    detect_backend,
+)
+from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
 from dumbledore.env.history import append_history, latest_failure
 from dumbledore.llm import (
     LLMClient,
@@ -69,6 +77,8 @@ index_app = typer.Typer(help="Manage the local file search index.")
 app.add_typer(index_app, name="index")
 remind_app = typer.Typer(help="Reminders and commitments.", no_args_is_help=True)
 app.add_typer(remind_app, name="remind")
+screen_app = typer.Typer(help="Screen capture (off by default).", no_args_is_help=True)
+app.add_typer(screen_app, name="screen")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -121,6 +131,8 @@ async def _ask_with_client(
         data_dir=settings.data_dir,
         llm=client,
         context_tokens=settings.context_tokens,
+        screen_capture=settings.screen_capture,
+        vision_model=settings.vision_model,
     )
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
@@ -823,3 +835,96 @@ def remind_service() -> None:
         "  systemctl --user enable --now dumbledore-remind",
         markup=False,
     )
+
+
+def _require_screen(console: Console, settings: Settings) -> None:
+    if not settings.screen_capture:
+        console.print(
+            "Screen capture is off. Turn it on with DUMBLEDORE_SCREEN_CAPTURE=true "
+            "or screen_capture = true in the config file.",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+
+
+def _parse_region(console: Console, value: str | None) -> Region | None:
+    try:
+        return Region.parse(value) if value else None
+    except CaptureError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+
+
+@screen_app.command("status")
+def screen_status() -> None:
+    """Show whether capture is on and which tool would be used."""
+    console = Console()
+    settings = load_settings()
+    state = "on" if settings.screen_capture else "off"
+    try:
+        backend = detect_backend()
+    except CaptureError as exc:
+        backend = f"unavailable ({exc})"
+    console.print(f"Screen capture: {state}\nBackend: {backend}", markup=False)
+    console.print(f"Vision model: {settings.vision_model}", markup=False)
+
+
+@screen_app.command("capture")
+def screen_capture_cmd(
+    region: Annotated[str | None, typer.Option(help="x,y,width,height")] = None,
+) -> None:
+    """Save a screenshot into the private captures folder."""
+    console = Console()
+    settings = load_settings()
+    _require_screen(console, settings)
+    area = _parse_region(console, region)
+    try:
+        path = asyncio.run(capture_screen(settings.data_dir / "captures", region=area))
+    except CaptureError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(f"Saved {path}", markup=False)
+
+
+@screen_app.command("describe")
+def screen_describe(
+    question: Annotated[
+        str, typer.Argument(help="What to look for.")
+    ] = DEFAULT_QUESTION,
+    region: Annotated[str | None, typer.Option(help="x,y,width,height")] = None,
+    keep: Annotated[bool, typer.Option("--keep", help="Keep the screenshot.")] = False,
+) -> None:
+    """Take a screenshot and describe it with the local vision model."""
+    console = Console()
+    settings = load_settings()
+    _require_screen(console, settings)
+    area = _parse_region(console, region)
+
+    async def go() -> str:
+        image = await capture_screen(
+            settings.data_dir / "captures", region=area, scale=0.5
+        )
+        try:
+            async with _make_client(settings) as client:
+                return await describe_image(
+                    client, image, question, model=settings.vision_model
+                )
+        finally:
+            if not keep:
+                image.unlink(missing_ok=True)
+
+    try:
+        console.print(asyncio.run(go()), markup=False, highlight=False)
+    except CaptureError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    except LLMError as exc:
+        _llm_failure(console, settings, exc)
+
+
+@screen_app.command("clean")
+def screen_clean() -> None:
+    """Delete all saved screenshots."""
+    console = Console()
+    removed = clean_captures(load_settings().data_dir / "captures", max_age=-1)
+    console.print(f"Removed {removed} screenshot(s).", markup=False)

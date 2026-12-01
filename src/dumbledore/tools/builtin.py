@@ -25,6 +25,7 @@ from dumbledore.tools.git import (
 from dumbledore.tools.logs import AnalyzeLogTool
 from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import AddReminderTool, ListRemindersTool
+from dumbledore.tools.screen import LookAtScreenTool
 from dumbledore.tools.summarize import SummarizeTool
 
 MAX_COMMAND_OUTPUT_CHARS = 20_000
@@ -234,6 +235,8 @@ def register_builtin_tools(
     data_dir: Path | None = None,
     llm: ChatClient | None = None,
     context_tokens: int = 6000,
+    screen_capture: bool = False,
+    vision_model: str = "qwen2.5vl:7b",
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -257,4 +260,6 @@ def register_builtin_tools(
         registry.register(CommitMessageTool(llm, roots))
         registry.register(ExplainDiffTool(llm, roots))
         registry.register(BranchSummaryTool(llm, roots))
+        if screen_capture and data_dir is not None:
+            registry.register(LookAtScreenTool(llm, data_dir, vision_model))
     return registry

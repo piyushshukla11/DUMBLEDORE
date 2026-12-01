@@ -19,6 +19,7 @@ Status: early development.
 - `dumbledore remind add|list|done|dismiss|snooze`: reminders with natural dates ("tomorrow at 5pm"), parsed by fixed rules rather than by the model.
 - `dumbledore remind capture "I'll send it by Friday"`: finds a commitment in a sentence and asks before saving it.
 - `dumbledore remind watch` (or `remind check` from cron, or `remind service` for a systemd user unit): desktop notifications through `notify-send` when something is due.
+- `dumbledore screen status|capture|describe|clean`: screen capture through `grim` (Wayland) or `maim`/`scrot`/ImageMagick (X11), described by a local vision model. Off by default; turn it on with `DUMBLEDORE_SCREEN_CAPTURE=true`. Screenshots stay in a private folder, are deleted after use unless you keep them, and are never sent to a non-local server. The agent's `look_at_screen` tool asks before every use.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -68,12 +69,15 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `auto_run_safe` | `DUMBLEDORE_AUTO_RUN_SAFE` | `false` |
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
+| `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
+| `vision_model` | `DUMBLEDORE_VISION_MODEL` | `qwen2.5vl:7b` |
 
 ## Project Layout
 
 ```
 src/dumbledore/
   agent/      # ReAct loop and permission policy
+  desktop/    # Screen capture and vision
   env/        # System fingerprint and command history ring buffer
   reminders/  # Date parsing, commitment capture, notifications, scheduler
   retrieval/  # File indexing and hybrid search
@@ -101,7 +105,8 @@ ruff format --check .
 - [x] File indexing and hybrid search
 - [x] Git helper, log analysis, summarization, and undoable action log
 - [x] Commitment capture and reminders
-- [ ] Screen capture and desktop control
+- [x] Screen capture (read-only)
+- [ ] Desktop control (click, type, open apps)
 - [ ] Voice and wake word
 
 ## AI assistance

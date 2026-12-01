@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from dumbledore.desktop.capture import CaptureError, Region, capture_screen
+from dumbledore.desktop.vision import DEFAULT_QUESTION, VisionClient, describe_image
+from dumbledore.llm import LLMError
+from dumbledore.tools.base import Risk, Tool, ToolResult
+
+
+class LookAtScreenArgs(BaseModel):
+    question: str = Field(default=DEFAULT_QUESTION, max_length=500)
+    region: str | None = Field(default=None, description="x,y,width,height")
+    keep: bool = Field(default=False, description="Keep the screenshot file")
+
+
+class LookAtScreenTool(Tool[LookAtScreenArgs]):
+    name = "look_at_screen"
+    description = (
+        "Take a screenshot and describe it with a local vision model. "
+        "Returns text only. The user is asked before every use."
+    )
+    args_model = LookAtScreenArgs
+    # A screen can show anything, so this always asks first.
+    risk = Risk.WRITE
+
+    def __init__(self, llm: VisionClient, data_dir: Path, vision_model: str) -> None:
+        self._llm = llm
+        self._dir = Path(data_dir) / "captures"
+        self._model = vision_model
+
+    async def run(self, args: LookAtScreenArgs) -> ToolResult:
+        try:
+            region = Region.parse(args.region) if args.region else None
+            image = await capture_screen(self._dir, region=region, scale=0.5)
+        except CaptureError as exc:
+            return ToolResult(ok=False, error=str(exc))
+        try:
+            text = await describe_image(
+                self._llm, image, args.question, model=self._model
+            )
+        except (LLMError, OSError) as exc:
+            return ToolResult(ok=False, error=f"The vision model failed: {exc}")
+        finally:
+            if not args.keep:
+                image.unlink(missing_ok=True)
+        return ToolResult(ok=True, output=text)
