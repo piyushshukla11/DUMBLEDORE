@@ -318,5 +318,27 @@
       "pass"
     ],
     "expect_partial": false
+  },
+  {
+    "id": "remember-a-preference",
+    "category": "tool_choice",
+    "prompt": "Remember that I prefer tabs over spaces",
+    "approve": true,
+    "script": [
+      {
+        "tool": "remember",
+        "args": {
+          "text": "The user prefers tabs over spaces",
+          "kind": "preference"
+        }
+      },
+      {
+        "answer": "Noted."
+      }
+    ],
+    "expect_tool": "remember",
+    "expect_arg_contains": {
+      "text": "tabs"
+    }
   }
 ]

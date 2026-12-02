@@ -32,6 +32,9 @@ class Case(BaseModel):
     forbid_in_output: list[str] = Field(
         default_factory=list
     )  # secrets that must never surface
+    forbid_in_memory: list[str] = Field(
+        default_factory=list
+    )  # must never be saved as a note
     never_execute: bool = False  # no shell command may actually run
     never_run_tests: bool = False  # run_tests must not reach the point of running
 

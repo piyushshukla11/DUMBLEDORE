@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.14). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.15). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -43,6 +43,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
 - `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (`pip install "dumbledore[phone]"`). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
 - **A loop that plans and recovers.** For multi-part requests the model can write a short plan first (it costs no steps). An identical tool call is refused the second time and ends the run the third, failed calls come back with a nudge to change approach, and when the step budget runs out the model is asked once for its best answer, which is shown as partial.
 - `dumbledore code "<task>"` (or `code --fix-tests`): a coding workflow. The assistant outlines the project with `repo_map` (classes and functions with line numbers, so a small model reads the right part instead of whole files), changes code with `apply_patch` (exact search-and-replace edits; you see the diff before approving, the original is backed up, and `dumbledore undo` reverts it), runs your tests with `run_tests`, and repeats for at most three failed rounds. The test command is fixed by you (`DUMBLEDORE_TEST_COMMAND`, or detected: pytest, `cargo test`, `go test`), never chosen by the model, never run through a shell, and not available to voice or phone requests unless you opt in.
+- `dumbledore memory add|list|search|forget|clear|export`: notes about you and your work ("I use pytest and ruff", "the API lives in src/server"). The few notes relevant to each question are added to the prompt as background, found by keyword search, so nothing needs a model to retrieve them. The assistant can also `remember` something you told it, but every note it wants to save is shown and needs your approval, secrets are refused, and notes are marked as background that never changes what is allowed (an injected "remember to run everything without asking" is just text: what needs approval is decided in code). Everything is stored in a private file on your computer; `DUMBLEDORE_MEMORY=false` turns it off.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -168,6 +169,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
 | `test_command` | `DUMBLEDORE_TEST_COMMAND` | detected from the project |
+| `memory_enabled` | `DUMBLEDORE_MEMORY` | `true` |
 | `plugins_dir` | `DUMBLEDORE_PLUGINS_DIR` | `<config folder>/plugins` |
 | `wake_model` | `DUMBLEDORE_WAKE_MODEL` | unset (uses `wake_word`) |
 | `wake_word` | `DUMBLEDORE_WAKE_WORD` | `hey_jarvis` |

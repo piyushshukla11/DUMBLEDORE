@@ -4,7 +4,7 @@ import socket
 from urllib.parse import urlencode
 
 from dumbledore.agent.loop import AgentResult, run_agent
-from dumbledore.assembly import build_registry
+from dumbledore.assembly import build_registry, memory_context
 from dumbledore.config import Settings
 from dumbledore.llm import LLMClient
 from dumbledore.phone.api import build_app
@@ -65,6 +65,7 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
                 approve=approve,
                 on_event=on_event,
                 auto_run_safe=False,  # a phone request never skips a question
+                memory=memory_context(settings, question),
                 action_log=ActionLog(settings.data_dir),
             )
 

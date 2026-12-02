@@ -52,3 +52,12 @@ def build_registry(
     if restricted:
         registry = voice_registry(registry, allow_actions=allow_actions)
     return registry, report
+
+
+def memory_context(settings: Settings, question: str) -> str | None:
+    """Saved notes relevant to this question, or None when memory is off or empty."""
+    if not settings.memory_enabled:
+        return None
+    from dumbledore.store.memory import MemoryStore
+
+    return MemoryStore(settings.data_dir).context_for(question) or None
