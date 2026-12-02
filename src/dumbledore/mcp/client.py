@@ -6,6 +6,8 @@ import itertools
 import json
 import os
 import signal
+import time
+import weakref
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -22,6 +24,29 @@ _LIVE: set[int] = set()
 
 class McpError(Exception):
     pass
+
+
+def _reap(pid: int) -> None:
+    """Collect a finished server so it does not linger as a zombie (the event loop that
+    started it may already be gone, so asyncio cannot do this for us)."""
+    for _ in range(20):
+        try:
+            done, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return  # already collected
+        if done:
+            return
+        time.sleep(0.05)
+
+
+_CONNECTIONS: weakref.WeakSet[McpConnection] = weakref.WeakSet()
+
+
+async def shutdown_all() -> None:
+    """Stop every server started in this event loop. Called when an agent run ends,
+    so no helper program outlives the request that needed it."""
+    for connection in list(_CONNECTIONS):
+        await connection.close()
 
 
 def _kill_all() -> None:
@@ -64,6 +89,7 @@ class McpConnection:
         self._ids = itertools.count(1)
         self._lock = asyncio.Lock()
         self.server_info: dict[str, Any] = {}
+        _CONNECTIONS.add(self)
 
     @property
     def running(self) -> bool:
@@ -128,6 +154,7 @@ class McpConnection:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
+        _reap(proc.pid)
 
     async def _send(self, message: dict[str, Any]) -> None:
         assert self._proc is not None and self._proc.stdin is not None
