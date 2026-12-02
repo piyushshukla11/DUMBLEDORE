@@ -107,6 +107,7 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 
 ## Features
 
+- Answers appear as the model writes them (`ask`, `code`, `fix`). Only the answer is shown live; tool calls and plans are shown once complete, and every piece is cleaned of terminal control codes.
 - `dumbledore ask "<question>"`: ReAct tool-calling loop over local files and shell commands with rich output and explicit approval prompts.
 - `dumbledore init`: first-run setup. `dumbledore doctor`: checks Ollama, models, folders, the shell hook and optional features, with a fix for each problem.
 - `dumbledore index add <dir>` / `status` / `update` / `remove`: indexes files inside `allowed_roots` into SQLite FTS5 with secret redaction.

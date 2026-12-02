@@ -68,10 +68,13 @@ class AgentResult(BaseModel):
     plan: list[str] = Field(default_factory=list)
     # True when the step budget ran out and the answer is the best effort so far.
     partial: bool = False
+    # True when the whole answer was already passed to `on_token` as it was written.
+    streamed: bool = False
 
 
 EventCallback = Callable[[ToolCallEvent], None]
 PlanCallback = Callable[[list[str]], None]
+TokenCallback = Callable[[str], None]
 TraceSink = Callable[[str, list[ChatMessage], "AgentResult"], None]
 
 
@@ -139,17 +142,40 @@ def _format_tool_feedback(tool_name: str, result: ToolResult) -> str:
     return framed
 
 
+async def _first_reply(
+    llm: ChatClient,
+    messages: list[ChatMessage],
+    on_token: TokenCallback | None,
+) -> tuple[str, bool]:
+    """The model's reply, and whether its answer text was fully shown while arriving."""
+    stream = getattr(llm, "chat_stream", None)
+    if on_token is None or stream is None:
+        raw = await llm.chat(
+            messages, response_schema=STEP_JSON_SCHEMA, schema_name="AgentStep"
+        )
+        return raw, False
+    from dumbledore.agent.stream import AnswerStreamer
+
+    shower = AnswerStreamer()
+    pieces: list[str] = []
+    async for piece in stream(
+        messages, response_schema=STEP_JSON_SCHEMA, schema_name="AgentStep"
+    ):
+        pieces.append(piece)
+        text = shower.feed(piece)
+        if text:
+            on_token(text)
+    return "".join(pieces), shower.finished
+
+
 async def _request_step(
     llm: ChatClient,
     messages: list[ChatMessage],
-) -> tuple[AgentStep | None, str, str | None]:
-    raw = await llm.chat(
-        messages,
-        response_schema=STEP_JSON_SCHEMA,
-        schema_name="AgentStep",
-    )
+    on_token: TokenCallback | None = None,
+) -> tuple[AgentStep | None, str, str | None, bool]:
+    raw, shown = await _first_reply(llm, messages, on_token)
     try:
-        return STEP_ADAPTER.validate_json(raw), raw, None
+        return STEP_ADAPTER.validate_json(raw), raw, None, shown
     except ValidationError as first_err:
         messages.append(ChatMessage(role="assistant", content=raw))
         messages.append(
@@ -169,12 +195,13 @@ async def _request_step(
         schema_name="AgentStep",
     )
     try:
-        return STEP_ADAPTER.validate_json(retry_raw), retry_raw, None
+        return STEP_ADAPTER.validate_json(retry_raw), retry_raw, None, False
     except ValidationError as second_err:
         return (
             None,
             retry_raw,
             f"Model returned invalid JSON twice: {second_err}",
+            False,
         )
 
 
@@ -186,6 +213,7 @@ async def _run_agent(
     approve: ApprovalCallback | None = None,
     on_event: EventCallback | None = None,
     on_plan: PlanCallback | None = None,
+    on_token: TokenCallback | None = None,
     max_steps: int = 6,
     memory: str | None = None,
     auto_run_safe: bool = False,
@@ -237,7 +265,7 @@ async def _run_agent(
     step_num = 0
     while step_num < max_steps:
         step_num += 1
-        step, raw, parse_error = await _request_step(llm, messages)
+        step, raw, parse_error, shown = await _request_step(llm, messages, on_token)
         if step is None:
             return AgentResult(
                 ok=False,
@@ -254,6 +282,7 @@ async def _run_agent(
                 steps=step_num,
                 events=events,
                 plan=plan,
+                streamed=shown,
             )
 
         if isinstance(step, PlanStep):

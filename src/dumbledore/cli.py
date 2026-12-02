@@ -178,6 +178,18 @@ def _trace_sink(settings: Settings):
     return TraceRecorder(settings.data_dir)
 
 
+def _token_printer(console: Console):
+    """Print the answer as it is written. Each piece is cleaned on its own: the cleaning
+    works one character at a time, so splitting the text cannot hide anything."""
+
+    def show(piece: str) -> None:
+        console.print(
+            clean(piece), end="", markup=False, highlight=False, soft_wrap=True
+        )
+
+    return show
+
+
 def _print_plan(console: Console, plan: list[str]) -> None:
     console.print("[cyan]Plan:[/cyan]")
     for number, item in enumerate(plan, 1):
@@ -201,12 +213,24 @@ def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
 
 
 async def _run_ask(
-    settings: Settings, question: str, console: Console, max_steps: int = 6
+    settings: Settings,
+    question: str,
+    console: Console,
+    max_steps: int = 6,
+    stream: bool = False,
 ) -> AgentResult:
     async with _make_client(settings) as client:
         return await _ask_with_client(
-            settings, question, console, client, max_steps=max_steps
+            settings, question, console, client, max_steps=max_steps, stream=stream
         )
+
+
+def _show_answer(console: Console, result: AgentResult) -> None:
+    """Print the answer, unless it was already shown piece by piece as it arrived."""
+    if result.streamed:
+        console.print()
+    else:
+        console.print(clean(result.answer), markup=False, highlight=False)
 
 
 async def _ask_with_client(
@@ -218,6 +242,7 @@ async def _ask_with_client(
     voice: bool = False,
     allow_actions: bool = False,
     max_steps: int = 6,
+    stream: bool = False,
 ) -> AgentResult:
     from dumbledore.agent.loop import run_agent
     from dumbledore.assembly import build_registry, memory_context
@@ -267,6 +292,7 @@ async def _ask_with_client(
         approve=approve,
         on_event=lambda event: _print_tool_event(console, event),
         on_plan=lambda plan: _print_plan(console, plan),
+        on_token=_token_printer(console) if stream else None,
         auto_run_safe=settings.auto_run_safe,
         max_steps=max_steps,
         memory=memory_context(settings, question),
@@ -294,11 +320,11 @@ def ask(
     console = Console()
     settings = load_settings()
     try:
-        result = _run(_run_ask(settings, question, console))
+        result = _run(_run_ask(settings, question, console, stream=True))
     except LLMConnectionError:
         console.print(
-            f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
-            "Is Ollama running? Start it with: ollama serve"
+            f"[red]Could not connect to the model server at {markup_safe(settings.base_url)}.[/red] "
+            "Is it running? (For Ollama: ollama serve)"
         )
         raise typer.Exit(code=1) from None
     except LLMTimeoutError as exc:
@@ -312,7 +338,7 @@ def ask(
         console.print(f"[red]Agent failed:[/red] {markup_safe(result.error)}")
         raise typer.Exit(code=1)
 
-    console.print(clean(result.answer), markup=False, highlight=False)
+    _show_answer(console, result)
     if result.partial:
         console.print(
             "(I ran out of steps, so this is my best answer so far and may be incomplete.)",
@@ -610,7 +636,7 @@ def fix(
     )
 
     try:
-        result = _run(_run_ask(settings, prompt, console))
+        result = _run(_run_ask(settings, prompt, console, stream=True))
     except LLMConnectionError:
         console.print(
             f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
@@ -628,14 +654,14 @@ def fix(
         console.print(f"[red]Agent failed:[/red] {markup_safe(result.error)}")
         raise typer.Exit(code=1)
 
-    console.print(clean(result.answer), markup=False, highlight=False)
+    _show_answer(console, result)
 
 
 def _llm_failure(console: Console, settings: Settings, exc: LLMError) -> None:
     if isinstance(exc, LLMConnectionError):
         console.print(
-            f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
-            "Is Ollama running? Start it with: ollama serve"
+            f"[red]Could not connect to the model server at {markup_safe(settings.base_url)}.[/red] "
+            "Is it running? (For Ollama: ollama serve)"
         )
     else:
         console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
@@ -1982,10 +2008,10 @@ def code_cmd(
         raise typer.Exit(code=1)
     prompt = code_prompt(task, fix_tests=fix_tests)
     try:
-        result = _run(_run_ask(settings, prompt, console, max_steps))
+        result = _run(_run_ask(settings, prompt, console, max_steps, stream=True))
     except LLMConnectionError:
         console.print(
-            f"Could not connect to Ollama at {settings.base_url}. Start it with: ollama serve",
+            f"Could not connect to the model server at {settings.base_url}. Start it first (for Ollama: ollama serve).",
             markup=False,
         )
         raise typer.Exit(code=1) from None
@@ -1995,7 +2021,7 @@ def code_cmd(
     if not result.ok:
         console.print(f"Stopped: {clean(str(result.error))}", markup=False)
         raise typer.Exit(code=1)
-    console.print(clean(result.answer), markup=False, highlight=False)
+    _show_answer(console, result)
     if result.partial:
         console.print(
             "(Out of steps: this may be unfinished. Review the changes with git diff.)",

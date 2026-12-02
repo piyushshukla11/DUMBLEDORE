@@ -24,6 +24,30 @@ _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
 T = TypeVar("T", bound=BaseModel)
 
 
+_DONE = object()
+
+
+def _sse_piece(line: str) -> str | object | None:
+    """One server-sent line -> the text it carries, `_DONE`, or None to skip it."""
+    line = line.strip()
+    if not line.startswith("data:"):
+        return None
+    body = line[5:].strip()
+    if body == "[DONE]":
+        return _DONE
+    try:
+        data = json.loads(body)
+        choice = data["choices"][0]
+        if choice.get("error"):
+            raise LLMResponseError(str(choice["error"]))
+        text = (choice.get("delta") or {}).get("content")
+    except LLMResponseError:
+        raise
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return text if isinstance(text, str) else None
+
+
 def is_local_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
     return host in {"localhost", "::1"} or host.startswith("127.")
@@ -215,6 +239,68 @@ class LLMClient:
 
         data = await self._request("POST", "/chat/completions", json=payload)
         return self._extract_content(data)
+
+    async def chat_stream(
+        self,
+        messages: Sequence[ChatMessage | dict[str, str]],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        response_schema: type[BaseModel] | dict[str, Any] | None = None,
+        schema_name: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Like `chat`, but yields the reply in pieces as the model writes it."""
+        payload: dict[str, Any] = {
+            "model": model or self.model,
+            "messages": [
+                msg.model_dump() if isinstance(msg, ChatMessage) else dict(msg)
+                for msg in messages
+            ],
+            "stream": True,
+        }
+        if temperature is not None:
+            payload["temperature"] = temperature
+        if response_schema is not None:
+            payload["response_format"] = _build_response_format(
+                response_schema, schema_name
+            )
+        try:
+            async with (
+                self._session() as client,
+                client.stream("POST", "/chat/completions", json=payload) as response,
+            ):
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode("utf-8", "replace")
+                    raise LLMResponseError(
+                        f"HTTP {response.status_code} from {self.base_url}"
+                        f"/chat/completions: {body.strip()}",
+                        status_code=response.status_code,
+                    )
+                kind = response.headers.get("content-type", "")
+                if "text/event-stream" not in kind:
+                    # The server ignored stream=true: treat it as one whole reply.
+                    try:
+                        whole = json.loads((await response.aread()).decode())
+                    except ValueError as exc:
+                        raise LLMResponseError(
+                            f"Invalid JSON from {self.base_url}/chat/completions"
+                        ) from exc
+                    yield self._extract_content(whole)
+                    return
+                async for line in response.aiter_lines():
+                    piece = _sse_piece(line)
+                    if piece is _DONE:
+                        return
+                    if piece:
+                        yield piece
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError(
+                f"Streaming from {self.base_url} timed out after {self.timeout}s"
+            ) from exc
+        except httpx.TransportError as exc:
+            raise LLMConnectionError(
+                f"Could not stream from {self.base_url}: {exc}"
+            ) from exc
 
     @staticmethod
     def _extract_content(data: dict[str, Any]) -> str:

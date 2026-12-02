@@ -119,7 +119,7 @@ def test_ask_success_and_connection_error(monkeypatch: pytest.MonkeyPatch) -> No
 
     fail_result = runner.invoke(app, ["ask", "answer?"])
     assert fail_result.exit_code == 1
-    assert "Could not connect to Ollama" in fail_result.stdout
+    assert "Could not connect to the model server" in fail_result.stdout
 
 
 def test_ask_shows_tool_events_and_command_approval(
