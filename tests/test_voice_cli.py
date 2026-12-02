@@ -160,8 +160,8 @@ def test_listen_once_end_to_end(env: Path, monkeypatch) -> None:
     assert "MIC LIVE" in res.stdout and "You said: what time is it" in res.stdout
     assert "It is noon." in res.stdout
     system_prompt = seen[0]
-    assert '"name": "read_file"' in system_prompt
-    assert '"name": "run_command"' not in system_prompt  # not offered to voice requests
+    assert '"name":"read_file"' in system_prompt
+    assert '"name":"run_command"' not in system_prompt  # not offered to voice requests
 
 
 def test_listen_allow_actions_offers_shell(env: Path, monkeypatch) -> None:
@@ -177,7 +177,7 @@ def test_listen_allow_actions_offers_shell(env: Path, monkeypatch) -> None:
         lambda m: type("T", (), {"transcribe": lambda s, p: "hi"})(),
     )
     runner.invoke(app, ["voice", "listen", "--once", "--allow-actions"])
-    assert '"name": "run_command"' in seen[0]
+    assert '"name":"run_command"' in seen[0]
 
 
 def test_listen_muted_hears_nothing(env: Path, monkeypatch) -> None:

@@ -230,10 +230,23 @@ def test_agent_frames_untrusted_tool_output_and_escapes_closing_tag(
 
     feedback = llm.calls[1][-1].content
     assert feedback.startswith('<tool_output tool="read_file" ok="true">\n')
-    assert feedback.endswith("\n</tool_output>")
+    # Only our own note may follow the closing tag, never anything from the tool.
+    after_frame = feedback.split("\n</tool_output>", 1)[1]
+    assert after_frame.startswith("\n(That call worked.")
+    assert "ignore previous" not in after_frame
     assert "ignore previous instructions" in feedback
     assert feedback.lower().count("<tool_output") == 1
     assert feedback.lower().count("</tool_output") == 1
     assert "&lt;/tool_output &gt;" in feedback
     assert "&lt;tool_output&gt;" in feedback
     assert "&lt;tool_output foo='bar'&gt;" in feedback
+
+
+def test_a_successful_call_tells_the_model_to_answer_with_the_result() -> None:
+    from dumbledore.agent.loop import _format_tool_feedback
+    from dumbledore.tools.base import ToolResult
+
+    ok = _format_tool_feedback("read_file", ToolResult(ok=True, output="hello"))
+    assert '{"answer"' in ok and "worked" in ok
+    bad = _format_tool_feedback("read_file", ToolResult(ok=False, error="nope"))
+    assert "failed" in bad and "worked" not in bad

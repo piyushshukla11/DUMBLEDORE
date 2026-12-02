@@ -660,7 +660,7 @@ def test_ask_uses_an_mcp_tool_after_approval(env: Path, monkeypatch) -> None:
     )
     res = runner.invoke(app, ["ask", "echo something"], input="y\n")
     assert res.exit_code == 0, res.stdout
-    assert '"name": "mcp_fake__echo"' in prompts[0]
+    assert '"name":"mcp_fake__echo"' in prompts[0]
     assert "MCP server 'fake'" in res.stdout and "Run this action?" in res.stdout
     assert "The server said: from the server" in res.stdout
     assert (

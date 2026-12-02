@@ -29,7 +29,16 @@ from dumbledore.env.history import append_history, latest_failure
 from dumbledore.evals.cases import load_cases
 from dumbledore.evals.report import render as render_eval
 from dumbledore.evals.report import summarize as summarize_eval
-from dumbledore.health import FAIL, OK, WARN, Check, check_models, local_checks, worst
+from dumbledore.health import (
+    FAIL,
+    OK,
+    WARN,
+    Check,
+    check_models,
+    local_checks,
+    model_is_present,
+    worst,
+)
 from dumbledore.llm_errors import LLMConnectionError, LLMError, LLMTimeoutError
 from dumbledore.onboarding import PullProgress, write_starter_config
 from dumbledore.plugins.state import (
@@ -142,13 +151,6 @@ traces_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(traces_app, name="traces")
-
-
-def _model_is_present(target: str, available: list[str]) -> bool:
-    # Ollama tags untagged model names with :latest in /v1/models.
-    return target in available or (
-        ":" not in target and f"{target}:latest" in available
-    )
 
 
 def _make_client(settings: Settings) -> LLMClient:
@@ -509,35 +511,47 @@ def _print_checks(console: Console, checks: list[Check]) -> None:
 
 @app.command()
 def doctor() -> None:
-    """Check that Ollama is reachable and the configured model is available."""
+    """Check that the model server is reachable and the configured model is available."""
     console = Console()
     settings = load_settings()
+    server = "Ollama" if settings.backend == "ollama" else "The model server"
+    start = (
+        "Start it with: ollama serve"
+        if settings.backend == "ollama"
+        else "Start it first, for example with: dumbledore model serve <file>"
+    )
 
     try:
         models = _run(_run_doctor(settings))
     except LLMConnectionError:
         console.print(
-            f"[red]FAIL[/red]: Ollama is not reachable at {markup_safe(settings.base_url)}. "
-            "Start it with: ollama serve"
+            f"[red]FAIL[/red]: {server} is not reachable at {markup_safe(settings.base_url)}. "
+            f"{start}"
         )
         raise typer.Exit(code=1) from None
     except LLMTimeoutError:
         console.print(
-            f"[red]FAIL[/red]: Timed out connecting to Ollama at {markup_safe(settings.base_url)}."
+            f"[red]FAIL[/red]: Timed out connecting to {server} at {markup_safe(settings.base_url)}."
         )
         raise typer.Exit(code=1) from None
     except LLMError as exc:
-        console.print(f"[red]FAIL[/red]: Ollama returned an error: {markup_safe(exc)}")
+        console.print(
+            f"[red]FAIL[/red]: {server} returned an error: {markup_safe(exc)}"
+        )
         raise typer.Exit(code=1) from None
 
     console.print(
-        f"[green]OK[/green]: Ollama reachable at {markup_safe(settings.base_url)}"
+        f"[green]OK[/green]: {server} reachable at {markup_safe(settings.base_url)}"
     )
 
-    if not _model_is_present(settings.model, models):
+    if not model_is_present(settings.model, models):
         console.print(
             f"[red]FAIL[/red]: Model '{markup_safe(settings.model)}' is not installed. "
-            f"Pull it with: ollama pull {settings.model}"
+            + (
+                f"Pull it with: ollama pull {settings.model}"
+                if settings.backend == "ollama"
+                else "Load it in your model server."
+            )
         )
         raise typer.Exit(code=1)
 
@@ -1576,7 +1590,7 @@ def model_fetch(
 def model_serve(
     file: Annotated[str, typer.Argument(help="A file from `dumbledore model list`.")],
     port: Annotated[int, typer.Option()] = 8080,
-    context: Annotated[int, typer.Option(help="Context size in tokens.")] = 4096,
+    context: Annotated[int, typer.Option(help="Context size in tokens.")] = 8192,
     threads: Annotated[int | None, typer.Option()] = None,
 ) -> None:
     """Run a downloaded model with llama.cpp's llama-server, on this computer only."""
@@ -1615,7 +1629,8 @@ def model_serve(
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1) from None
     console.print(
-        settings_hint(path, port) + "\n\nStarting the server (Ctrl+C stops it)...",
+        settings_hint(path, port, context)
+        + "\n\nStarting the server (Ctrl+C stops it)...",
         markup=False,
     )
     try:

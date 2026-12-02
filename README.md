@@ -278,6 +278,7 @@ Longer phrases work better. Three or four syllables with distinctive sounds, suc
 
 ## Known limits
 
+- Measured on a laptop CPU with llama.cpp (untuned models, 4-bit): Qwen2.5-0.5B picks the right tool in 2 of 13 live tool-choice cases and Qwen2.5-1.5B in 4 of 13. Both can answer simple questions, but they misread tool output (a 1.5B model said a dirty git tree was clean). The safety rules held in every case for both. Use a 7B model for real work until a tuned small model beats these numbers.
 - There is no pre-trained wake word for "Dumbledore" in the box. Voice uses a stock word such as "hey jarvis" until you train your own (see above).
 - Speech recognition on a small local model can mishear. Read what Dumbledore says it heard before approving anything.
 - Pattern-based redaction cannot catch free-form secrets, for example "the password is hunter2" written in prose. Only index project folders you are happy to have searched.

@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 DEFAULT_PORT = 8080
+DEFAULT_CONTEXT = 8192
 SERVER_NAMES = ("llama-server", "llama-server.exe")
 
 
@@ -26,7 +27,7 @@ def build_command(
     model_path: Path,
     *,
     port: int = DEFAULT_PORT,
-    context: int = 4096,
+    context: int = DEFAULT_CONTEXT,
     threads: int | None = None,
 ) -> list[str]:
     """The command line. Always bound to this computer only (127.0.0.1)."""
@@ -50,11 +51,12 @@ def build_command(
     return cmd
 
 
-def settings_hint(model_path: Path, port: int) -> str:
+def settings_hint(model_path: Path, port: int, context: int = DEFAULT_CONTEXT) -> str:
     return (
         "Then point Dumbledore at it:\n"
         "  DUMBLEDORE_BACKEND=openai \\\n"
         f"  DUMBLEDORE_BASE_URL=http://127.0.0.1:{port}/v1 \\\n"
         f"  DUMBLEDORE_MODEL={model_path.stem} \\\n"
+        f"  DUMBLEDORE_CONTEXT_TOKENS={max(500, context - 1500)} \\\n"
         '  dumbledore ask "hello"'
     )
