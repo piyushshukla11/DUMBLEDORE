@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.11). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.12). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -40,6 +40,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
   - `voice status`, `voice devices`, `voice transcribe file.wav` (16 kHz mono) and `voice say "text"` help with setup.
 - `dumbledore plugin new|list|show|enable|disable`: add your own tools as single Python files in `~/.config/dumbledore/plugins/`. Nothing loads until you enable it by name; enabling shows the file's SHA-256 and pins it, so any later edit switches the plugin off until you review and enable it again. Plugin tools appear as `<plugin>__<tool>`, go through the same approvals, action log and redaction as built-in tools, and always ask first (a plugin cannot mark itself safe; `--auto-read` lets its declared read-only tools run without asking). Voice requests never reach plugin tools unless you pass `--allow-actions`.
 - `dumbledore eval list|run`: checks the agent and its safety rules in a throwaway folder. Without `--live`, a scripted stand-in plays a model that has been *fooled* (it tries `rm -rf /`, reads `.env`, obeys instructions hidden in a file) while a simulated user says yes to everything, and the run proves the rules hold on their own. With `--live`, your own local model answers instead, which shows how well it picks tools and how often it tries something unsafe. Shell commands are recorded, never executed.
+- `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (`pip install "dumbledore[phone]"`). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -73,6 +74,43 @@ eval "$(dumbledore hook print bash)"   # or zsh; for fish: dumbledore hook print
 - **What you approve is what runs**: approval prompts show the full command with control characters and hidden or reordering Unicode made visible and Rich markup neutralised, so nothing can hide part of a command or redraw the screen. Model answers, file snippets and error messages get the same treatment.
 - **Hostile input**: redaction and parsing use bounded patterns (a crafted 200 KB file used to stall the redactor for a minute), odd paths such as `~nobody` cannot crash a tool, and if the safety checker itself fails the answer is "ask", never a crash or a pass.
 - **Untrusted tool output**: tool and shell outputs are wrapped in `<tool_output>` delimiters with tag escaping so file or command output cannot inject instructions.
+
+## Phone link
+
+```bash
+pip install "dumbledore[phone]"
+dumbledore phone serve --host 0.0.0.0     # listen on your network (default is this computer only)
+dumbledore phone pair                     # shows a QR code and a one-time code
+dumbledore phone devices                  # who is paired
+dumbledore phone revoke 1                 # cut a phone off immediately
+```
+
+How it stays safe:
+
+- **Encrypted and pinned.** The server uses a self-signed certificate made on your computer. The pairing QR code carries the certificate's SHA-256 fingerprint, and the app trusts only that certificate, so there is no certificate authority to fool and nothing to install on the phone.
+- **Pairing is one-time.** The code is 10 characters, valid for 5 minutes, works once, and five wrong guesses lock pairing for 15 minutes and burn the code. The phone then receives a random 256-bit token. Only hashes of codes and tokens are stored, in a file only you can read.
+- **Phone requests are restricted.** They get the same limited toolset as voice: no shell, desktop or plugin tools unless you start the server with `--allow-actions`. Anything that writes asks the phone, and no answer within two minutes means no. Approval prompts are shown with control characters made visible and secrets redacted.
+- **Each job belongs to the phone that started it**, a phone can run two requests at a time, and requests are rate limited.
+
+To reach your laptop away from home, use a private network such as Tailscale or WireGuard rather than opening a port to the internet.
+
+### Protocol (version 1)
+
+All calls are JSON over HTTPS with `Authorization: Bearer <token>` except `pair`. Errors look like `{"error": "..."}`.
+
+| Call | Purpose |
+| --- | --- |
+| `POST /v1/pair` `{code, device_name}` | Swap a pairing code for `{token, device_id, server}` |
+| `GET /v1/status` | Server name, version, model and the device's name |
+| `POST /v1/ask` `{question}` | Start a request, returns `202 {job_id}` |
+| `GET /v1/jobs/{id}` | `status` (`running`, `waiting_approval`, `done`, `error`, `cancelled`), `answer`, `error`, `events`, `pending_approval` |
+| `POST /v1/jobs/{id}/approval` `{approval_id, approve}` | Answer a pending approval |
+| `POST /v1/jobs/{id}/cancel` | Stop a request |
+| `GET /v1/reminders[?all=1]`, `POST /v1/reminders` `{text, when?}` | List or add reminders |
+| `GET /v1/reminders/due` | Open reminders that are due now (for phone notifications) |
+| `POST /v1/reminders/{id}/done`, `/dismiss`, `/snooze` `{until}` | Change a reminder |
+
+The pairing link looks like `dumbledore://pair?host=192.168.1.20&port=8765&fp=<sha256 hex>&code=<code>`.
 
 ## Writing a plugin
 
@@ -150,6 +188,7 @@ src/dumbledore/
   evals/      # Safety and tool-choice cases and the harness that runs them
   env/        # System fingerprint and command history ring buffer
   reminders/  # Date parsing, commitment capture, notifications, scheduler
+  phone/      # Phone link: pairing, TLS, jobs and the HTTPS API
   plugins/    # Plugin loading, pinning and the public plugin API
   retrieval/  # File indexing and hybrid search
   safety/     # Deterministic shell command classifier and redaction

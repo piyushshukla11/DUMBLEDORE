@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from dumbledore.agent.loop import ChatClient
+from dumbledore.config import Settings
+from dumbledore.desktop.control import ControlSession
+from dumbledore.plugins.loader import LoadReport, register_plugins
+from dumbledore.plugins.state import PluginState
+from dumbledore.tools.base import ToolRegistry
+from dumbledore.tools.builtin import register_builtin_tools
+from dumbledore.voice.session import voice_registry
+
+
+def build_registry(
+    settings: Settings,
+    llm: ChatClient,
+    *,
+    restricted: bool = False,
+    allow_actions: bool = False,
+) -> tuple[ToolRegistry, LoadReport]:
+    """Every tool the user has switched on, ready for one agent run.
+
+    `restricted` is for requests that do not come from the terminal in front of
+    the user (voice, phone): shell, desktop and plugin tools are left out unless
+    `allow_actions` is set.
+    """
+    registry = register_builtin_tools(
+        ToolRegistry(),
+        allowed_roots=settings.allowed_roots,
+        data_dir=settings.data_dir,
+        llm=llm,  # type: ignore[arg-type]
+        context_tokens=settings.context_tokens,
+        screen_capture=settings.screen_capture,
+        vision_model=settings.vision_model,
+        desktop_session=(
+            ControlSession(
+                settings.data_dir,
+                max_actions=settings.desktop_max_actions,
+                countdown=settings.desktop_countdown,
+            )
+            if settings.desktop_control
+            else None
+        ),
+    )
+    report = register_plugins(
+        registry,
+        settings.plugin_folder,
+        PluginState(settings.data_dir),
+        allowed_roots=settings.allowed_roots,
+        data_dir=settings.data_dir,
+    )
+    if restricted:
+        registry = voice_registry(registry, allow_actions=allow_actions)
+    return registry, report

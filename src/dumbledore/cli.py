@@ -19,6 +19,7 @@ from dumbledore.agent.loop import (
     run_agent,
 )
 from dumbledore.agent.policy import Decision
+from dumbledore.assembly import build_registry
 from dumbledore.config import Settings, load_settings
 from dumbledore.desktop.capture import (
     CaptureError,
@@ -30,7 +31,6 @@ from dumbledore.desktop.capture import (
 from dumbledore.desktop.control import (
     STOP_FILE,
     ControlError,
-    ControlSession,
     detect_input_backend,
 )
 from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
@@ -47,7 +47,6 @@ from dumbledore.llm import (
     LLMTimeoutError,
 )
 from dumbledore.onboarding import PullProgress, write_starter_config
-from dumbledore.plugins.loader import register_plugins
 from dumbledore.plugins.state import (
     PluginError,
     PluginState,
@@ -68,8 +67,7 @@ from dumbledore.safety.display import clean, markup_safe
 from dumbledore.shell import get_hook_script
 from dumbledore.store.action_log import ActionLog, parse_since
 from dumbledore.store.commitments import CommitmentStore
-from dumbledore.tools.base import Tool, ToolRegistry
-from dumbledore.tools.builtin import register_builtin_tools
+from dumbledore.tools.base import Tool
 from dumbledore.tools.files import UndoError, undo_action
 from dumbledore.tools.git import (
     BranchSummaryArgs,
@@ -102,7 +100,6 @@ from dumbledore.voice.session import (
     is_muted,
     set_muted,
     typed_confirm,
-    voice_registry,
 )
 from dumbledore.voice.stt import WhisperTranscriber, download_whisper_model
 from dumbledore.voice.tts import choose_speaker
@@ -135,6 +132,8 @@ eval_app = typer.Typer(
     help="Check the agent and its safety rules.", no_args_is_help=True
 )
 app.add_typer(eval_app, name="eval")
+phone_app = typer.Typer(help="Link a phone to this computer.", no_args_is_help=True)
+app.add_typer(phone_app, name="phone")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -189,39 +188,13 @@ async def _ask_with_client(
     voice: bool = False,
     allow_actions: bool = False,
 ) -> AgentResult:
-    registry = register_builtin_tools(
-        ToolRegistry(),
-        allowed_roots=settings.allowed_roots,
-        data_dir=settings.data_dir,
-        llm=client,
-        context_tokens=settings.context_tokens,
-        screen_capture=settings.screen_capture,
-        vision_model=settings.vision_model,
-        desktop_session=(
-            ControlSession(
-                settings.data_dir,
-                max_actions=settings.desktop_max_actions,
-                countdown=settings.desktop_countdown,
-            )
-            if settings.desktop_control
-            else None
-        ),
-    )
-
-    plugin_report = register_plugins(
-        registry,
-        settings.plugin_folder,
-        PluginState(settings.data_dir),
-        allowed_roots=settings.allowed_roots,
-        data_dir=settings.data_dir,
+    registry, plugin_report = build_registry(
+        settings, client, restricted=voice, allow_actions=allow_actions
     )
     for plugin_name, problem in plugin_report.problems.items():
         console.print(
-            f"[yellow]Plugin {plugin_name} skipped:[/yellow] {escape(problem)}"
+            f"[yellow]Plugin {plugin_name} skipped:[/yellow] {markup_safe(problem)}"
         )
-
-    if voice:
-        registry = voice_registry(registry, allow_actions=allow_actions)
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
         dumped = args.model_dump()
@@ -1601,3 +1574,122 @@ def voice_test_wake(
         f"Highest score {peak:.2f}, woke {triggers} time(s) at threshold {settings.wake_threshold}.",
         markup=False,
     )
+
+
+def _phone_modules():
+    try:
+        from dumbledore.phone import pairing, server
+    except ImportError as exc:  # the optional extra is missing
+        Console().print(
+            'The phone link needs extra packages: pip install "dumbledore[phone]"',
+            markup=False,
+        )
+        raise typer.Exit(code=1) from exc
+    return pairing, server
+
+
+@phone_app.command("serve")
+def phone_serve(
+    host: Annotated[
+        str, typer.Option(help="Where to listen. 127.0.0.1 is this computer only.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    address: Annotated[
+        str | None,
+        typer.Option(help="Address the phone should use (default: detected)."),
+    ] = None,
+    allow_actions: Annotated[
+        bool,
+        typer.Option(
+            "--allow-actions",
+            help="Let phone requests use shell, desktop and plugin tools (each still asks).",
+        ),
+    ] = False,
+) -> None:
+    """Start the phone link (HTTPS, paired devices only)."""
+    console = Console()
+    settings = load_settings()
+    _, server = _phone_modules()
+    where = server.resolve_address(host, address)
+    if host in {"0.0.0.0", "::"}:
+        console.print(
+            f"Listening on every network interface. Only paired phones can use it, "
+            f"but anyone on your network can reach the port. Phone address: {where}",
+            markup=False,
+        )
+    ident = server.identity_for(settings, where)
+    console.print(
+        f"Phone link on https://{where}:{port}  (certificate {ident.fingerprint[:23]}...)\n"
+        "Pair a phone with: dumbledore phone pair   |   Stop with Ctrl+C",
+        markup=False,
+    )
+    try:
+        server.serve(settings, host, port, where, allow_actions=allow_actions)
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+    except OSError as exc:
+        console.print(f"Could not start the server: {exc}", markup=False)
+        raise typer.Exit(code=1) from None
+
+
+@phone_app.command("pair")
+def phone_pair(
+    host: Annotated[
+        str, typer.Option(help="The --host you give to `phone serve`.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = 8765,
+    address: Annotated[
+        str | None, typer.Option(help="Address the phone should use.")
+    ] = None,
+) -> None:
+    """Show a one-time code and QR code for the phone app (valid for 5 minutes)."""
+    console = Console()
+    settings = load_settings()
+    pairing, server = _phone_modules()
+    where = server.resolve_address(host, address)
+    ident = server.identity_for(settings, where)
+    code = pairing.PhoneState(settings.data_dir).new_code()
+    link = server.pairing_link(where, port, ident.fingerprint, code)
+    try:
+        import segno
+
+        segno.make(link, error="m").terminal(compact=True)
+    except ImportError:
+        pass
+    console.print(
+        f"Pairing code: {code}  (valid 5 minutes, works once)\n"
+        f"Address: {where}:{port}\nCertificate fingerprint:\n  {ident.fingerprint}\n\n"
+        f"Link: {link}",
+        markup=False,
+        soft_wrap=True,  # never break the link across lines: people copy it
+    )
+
+
+@phone_app.command("devices")
+def phone_devices() -> None:
+    """List paired phones."""
+    console = Console()
+    pairing, _ = _phone_modules()
+    devices = pairing.PhoneState(load_settings().data_dir).devices()
+    if not devices:
+        console.print("No phones paired.")
+        return
+    for d in devices:
+        seen = (
+            datetime.fromtimestamp(d.last_seen).strftime("%Y-%m-%d %H:%M")
+            if d.last_seen
+            else "never"
+        )
+        state = "revoked" if d.revoked else "active"
+        console.print(f"#{d.id} {d.name}  [{state}]  last seen {seen}", markup=False)
+
+
+@phone_app.command("revoke")
+def phone_revoke(device_id: Annotated[int, typer.Argument()]) -> None:
+    """Cut a phone off. Its token stops working immediately."""
+    console = Console()
+    pairing, _ = _phone_modules()
+    if not pairing.PhoneState(load_settings().data_dir).revoke(device_id):
+        console.print(f"No active phone #{device_id}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Revoked #{device_id}.", markup=False)
