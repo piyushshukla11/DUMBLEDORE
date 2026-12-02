@@ -160,6 +160,12 @@ def _format_args(args: dict[str, Any]) -> str:
     return ", ".join(f"{key}={short(value)!r}" for key, value in args.items())
 
 
+def _print_plan(console: Console, plan: list[str]) -> None:
+    console.print("[cyan]Plan:[/cyan]")
+    for number, item in enumerate(plan, 1):
+        console.print(f"  {number}. {markup_safe(item)}")
+
+
 def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
     if event.decision == Decision.ALLOW:
         status = "[green]allowed[/green]"
@@ -232,6 +238,7 @@ async def _ask_with_client(
         registry=registry,
         approve=approve,
         on_event=lambda event: _print_tool_event(console, event),
+        on_plan=lambda plan: _print_plan(console, plan),
         auto_run_safe=settings.auto_run_safe,
         action_log=ActionLog(settings.data_dir),
     )
@@ -275,6 +282,11 @@ def ask(
         raise typer.Exit(code=1)
 
     console.print(clean(result.answer), markup=False, highlight=False)
+    if result.partial:
+        console.print(
+            "(I ran out of steps, so this is my best answer so far and may be incomplete.)",
+            markup=False,
+        )
 
 
 def _index_db(settings: Settings) -> IndexStore:
