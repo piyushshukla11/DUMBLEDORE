@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.10). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.11). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -69,6 +69,9 @@ eval "$(dumbledore hook print bash)"   # or zsh; for fish: dumbledore hook print
 - **Risk tiers**: tools are tagged `read`, `draft`, `write`, or `destructive`. `read` and `draft` are allowed automatically; `write` and `destructive` require user confirmation (`y/N`).
 - **Deterministic command classifier**: `run_command` is evaluated by deterministic Python rules (`src/dumbledore/safety/classifier.py`) before execution, never by an LLM. Commands are split into segments, unwrapped through subshells and wrappers, and classified as `safe`, `ask`, or `block`. Blocked commands never run even if approved.
 - **Allowed folders**: file tools (`read_file`, `list_dir`) only access paths inside `allowed_roots` (defaulting to the current project directory, never `~` or `/`) and block sensitive files (`.env`, SSH keys, cloud credentials, browser profiles).
+- **Commands stay in the project**: a command's working folder must be inside `allowed_roots`, relative paths are judged from that folder, and a symlink that leaves the project is treated as outside it. Commands that print or copy secret files (`cat .env`, `grep KEY ~/.aws/credentials`) are blocked outright.
+- **What you approve is what runs**: approval prompts show the full command with control characters and hidden or reordering Unicode made visible and Rich markup neutralised, so nothing can hide part of a command or redraw the screen. Model answers, file snippets and error messages get the same treatment.
+- **Hostile input**: redaction and parsing use bounded patterns (a crafted 200 KB file used to stall the redactor for a minute), odd paths such as `~nobody` cannot crash a tool, and if the safety checker itself fails the answer is "ask", never a crash or a pass.
 - **Untrusted tool output**: tool and shell outputs are wrapped in `<tool_output>` delimiters with tag escaping so file or command output cannot inject instructions.
 
 ## Writing a plugin

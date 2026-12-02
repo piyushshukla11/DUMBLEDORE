@@ -84,7 +84,7 @@ def append_history(
     output: str = "",
     timestamp: str | None = None,
 ) -> HistoryEntry:
-    data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = HistoryEntry(
         command=redact_secrets(command),
         exit_code=exit_code,

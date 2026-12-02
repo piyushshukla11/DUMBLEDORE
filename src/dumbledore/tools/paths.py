@@ -58,8 +58,18 @@ class PathAccessError(Exception):
     pass
 
 
+def expand_user(raw: str | Path) -> Path:
+    """Path.expanduser(), but a name like ~nobody-here is left alone instead of
+    raising, so odd input can never crash a tool or the safety checks."""
+    path = Path(raw)
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
+
+
 def is_sensitive_path(raw_path: str | Path) -> bool:
-    expanded = Path(raw_path).expanduser()
+    expanded = expand_user(raw_path)
     try:
         resolved = expanded.resolve()
     except OSError:
@@ -92,10 +102,10 @@ def validate_path(raw_path: str | Path, allowed_roots: Sequence[Path]) -> Path:
             "Run from a project folder or set DUMBLEDORE_ALLOWED_ROOTS."
         )
 
-    expanded = Path(raw_path).expanduser()
+    expanded = expand_user(raw_path)
     resolved = expanded.resolve()
 
-    resolved_roots = [root.expanduser().resolve() for root in allowed_roots]
+    resolved_roots = [expand_user(root).resolve() for root in allowed_roots]
     if not any(resolved.is_relative_to(root) for root in resolved_roots):
         raise PathAccessError(f"Path is outside allowed folders: {resolved}")
 
