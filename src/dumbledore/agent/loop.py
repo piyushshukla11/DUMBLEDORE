@@ -72,6 +72,7 @@ class AgentResult(BaseModel):
 
 EventCallback = Callable[[ToolCallEvent], None]
 PlanCallback = Callable[[list[str]], None]
+TraceSink = Callable[[str, list[ChatMessage], "AgentResult"], None]
 
 
 def clean_line(text: str) -> str:
@@ -189,14 +190,20 @@ async def _run_agent(
     memory: str | None = None,
     auto_run_safe: bool = False,
     action_log: ActionLog | None = None,
+    transcript: list[ChatMessage] | None = None,
 ) -> AgentResult:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
 
-    messages: list[ChatMessage] = [
-        ChatMessage(role="system", content=build_system_prompt(registry, memory)),
-        ChatMessage(role="user", content=question),
-    ]
+    # `transcript`, when given, is the same list the loop works on, so the caller can see
+    # exactly what was said once the run is over.
+    messages: list[ChatMessage] = transcript if transcript is not None else []
+    messages.extend(
+        [
+            ChatMessage(role="system", content=build_system_prompt(registry, memory)),
+            ChatMessage(role="user", content=question),
+        ]
+    )
     events: list[ToolCallEvent] = []
 
     def log_action(
@@ -240,6 +247,7 @@ async def _run_agent(
             )
 
         if isinstance(step, AnswerStep):
+            messages.append(ChatMessage(role="assistant", content=raw))
             return AgentResult(
                 ok=True,
                 answer=step.answer,
@@ -431,6 +439,7 @@ async def _finish_with_best_effort(
     except Exception:  # noqa: BLE001 - any failure here just means no best-effort answer
         step = None
     if isinstance(step, AnswerStep) and step.answer.strip():
+        messages.append(ChatMessage(role="assistant", content=raw))
         return AgentResult(
             ok=True,
             answer=step.answer,
@@ -444,11 +453,20 @@ async def _finish_with_best_effort(
     )
 
 
-async def run_agent(question: str, **kwargs: Any) -> AgentResult:
+async def run_agent(
+    question: str, *, trace: TraceSink | None = None, **kwargs: Any
+) -> AgentResult:
     """Run the loop. Helper programs the tools started (MCP servers) end with the run."""
     from dumbledore.mcp.client import shutdown_all
 
+    transcript: list[ChatMessage] | None = [] if trace is not None else None
     try:
-        return await _run_agent(question, **kwargs)
+        result = await _run_agent(question, transcript=transcript, **kwargs)
     finally:
         await shutdown_all()
+    if trace is not None and transcript is not None:
+        try:
+            trace(question, transcript, result)
+        except Exception:  # noqa: BLE001, S110 - recording is a convenience and must never break a run
+            pass
+    return result
