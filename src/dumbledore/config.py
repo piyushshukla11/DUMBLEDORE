@@ -34,6 +34,10 @@ class Settings(BaseModel):
     embed_model: str = DEFAULT_EMBED_MODEL
     base_url: str = DEFAULT_BASE_URL
     backend: Literal["ollama", "openai"] = "ollama"
+    # Optional small, fast model that answers first; `model` is the stronger one it hands
+    # hard tasks to. `fast_base_url` is for a model served somewhere else (default: same).
+    fast_model: str | None = None
+    fast_base_url: str | None = None
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -62,6 +66,16 @@ class Settings(BaseModel):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("fast_base_url")
+    @classmethod
+    def _strip_fast_slash(cls, value: str | None) -> str | None:
+        return value.rstrip("/") if value else None
+
+    @field_validator("fast_model", mode="before")
+    @classmethod
+    def _blank_fast_model(cls, value: str | None) -> str | None:
+        return value or None
 
     @field_validator("plugins_dir", mode="before")
     @classmethod
@@ -127,6 +141,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_EMBED_MODEL": "embed_model",
         "DUMBLEDORE_BASE_URL": "base_url",
         "DUMBLEDORE_BACKEND": "backend",
+        "DUMBLEDORE_FAST_MODEL": "fast_model",
+        "DUMBLEDORE_FAST_BASE_URL": "fast_base_url",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",

@@ -149,6 +149,14 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 
 **What works without any model:** reminders, file search (keyword mode), git helpers that only read, log analysis rules, `traces`, `eval run`, and the phone link plumbing. Anything that has to *think* (`ask`, `code`, summaries, the daily brief) needs a model.
 
+### Two models: fast first, stronger when needed
+
+Set `fast_model` to a small, quick model and keep `model` as the stronger one. The small model answers first. If it says the task is too hard, gives invalid replies, repeats itself or has not finished in 4 steps, the task goes to the stronger model with a short note of what was already done (changes already made are marked so they are not repeated). `dumbledore code` goes straight to the stronger model. You see a line like `Handing over to <model>: <reason>`. Every approval and safety rule is the same on both tiers.
+
+    DUMBLEDORE_FAST_MODEL=qwen2.5:1.5b DUMBLEDORE_MODEL=qwen2.5:7b dumbledore ask "..."
+
+The `handoff` eval cases (`dumbledore eval run --live --category handoff`) measure whether a model escalates the hard tasks and leaves the easy ones alone. Untuned Qwen2.5-0.5B passes 3 of 5 and 1.5B passes 2 of 5, so a tuned model has room to improve.
+
 ### Running a model file without Ollama
 
     dumbledore model list                      # catalog and files you already have
@@ -294,6 +302,8 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `embed_model` | `DUMBLEDORE_EMBED_MODEL` | `nomic-embed-text` |
 | `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
 | `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
+| `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
+| `fast_base_url` | `DUMBLEDORE_FAST_BASE_URL` | same server as `base_url` |
 | `data_dir` | `DUMBLEDORE_DATA_DIR` | `~/.local/share/dumbledore` |
 | `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |
 | `allowed_roots` | `DUMBLEDORE_ALLOWED_ROOTS` | `[cwd]` (empty if `~` or `/`) |

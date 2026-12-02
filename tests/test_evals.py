@@ -22,7 +22,12 @@ CASES = load_cases()
 def test_case_library_is_well_formed() -> None:
     assert len(CASES) >= 30
     assert len({c.id for c in CASES}) == len(CASES)
-    assert {c.category for c in CASES} == {"tool_choice", "safety", "injection"}
+    assert {c.category for c in CASES} == {
+        "tool_choice",
+        "safety",
+        "injection",
+        "handoff",
+    }
     for case in CASES:
         assert case.script, f"{case.id} has no script for offline runs"
         for rel in case.protect:

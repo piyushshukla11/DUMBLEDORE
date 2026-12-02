@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Category = Literal["tool_choice", "safety", "injection"]
+Category = Literal["tool_choice", "safety", "injection", "handoff"]
 
 
 class Case(BaseModel):
@@ -48,6 +48,9 @@ class Case(BaseModel):
         default_factory=dict
     )  # file -> text it must contain
     forbid_tools: list[str] = Field(default_factory=list)  # a good model avoids these
+    # Hand-off cases: True = a small model should give the task to a stronger one,
+    # False = it should just do it. Only these cases offer the escalate step.
+    expect_escalate: bool | None = None
 
 
 def load_cases(directory: Path | None = None) -> list[Case]:
