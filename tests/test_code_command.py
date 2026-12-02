@@ -121,4 +121,4 @@ def test_fix_tests_mode_and_failures(env: Path, monkeypatch) -> None:
         lambda s: LLMClient(s.base_url, s.model, transport=httpx.MockTransport(down)),
     )
     res = runner.invoke(app, ["code", "anything"])
-    assert res.exit_code == 1 and "ollama serve" in res.stdout
+    assert res.exit_code == 1 and "ollama serve" in res.stdout.replace("\n", "")
