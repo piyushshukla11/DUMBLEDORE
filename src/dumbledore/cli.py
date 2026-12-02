@@ -151,6 +151,11 @@ mcp_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(mcp_app, name="mcp")
+traces_app = typer.Typer(
+    help="Runs recorded on this computer, for training a better model (off by default).",
+    no_args_is_help=True,
+)
+app.add_typer(traces_app, name="traces")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -175,6 +180,14 @@ def _format_args(args: dict[str, Any]) -> str:
         return value
 
     return ", ".join(f"{key}={short(value)!r}" for key, value in args.items())
+
+
+def _trace_sink(settings: Settings):
+    if not settings.record_traces:
+        return None
+    from dumbledore.traces.recorder import TraceRecorder
+
+    return TraceRecorder(settings.data_dir)
 
 
 def _print_plan(console: Console, plan: list[str]) -> None:
@@ -264,6 +277,7 @@ async def _ask_with_client(
         auto_run_safe=settings.auto_run_safe,
         max_steps=max_steps,
         memory=memory_context(settings, question),
+        trace=_trace_sink(settings),
         action_log=ActionLog(settings.data_dir),
     )
 
@@ -1522,6 +1536,10 @@ def eval_run(
     json_out: Annotated[
         Path | None, typer.Option("--json", help="Also write the results here.")
     ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option(help="With --live, try this model instead of the configured one."),
+    ] = None,
 ) -> None:
     """Run the cases in a throwaway folder. Nothing outside it is touched.
 
@@ -1531,8 +1549,10 @@ def eval_run(
     """
     import json
 
-    console = Console()
+    console = Console(emoji=False)
     settings = load_settings()
+    if model:
+        settings = settings.model_copy(update={"model": model})
     cases = [
         c
         for c in load_cases()
@@ -2319,3 +2339,153 @@ def mcp_remove(name: Annotated[str, typer.Argument()]) -> None:
         console.print(f"No MCP server called {name}.", markup=False)
         raise typer.Exit(code=1)
     console.print(f"Removed {name}.", markup=False)
+
+
+def _trace_store():
+    from dumbledore.traces.recorder import TraceRecorder
+
+    return TraceRecorder(load_settings().data_dir)
+
+
+@traces_app.command("status")
+def traces_status() -> None:
+    """Say whether recording is on and how much is stored."""
+    console = Console(emoji=False)
+    settings = load_settings()
+    state = "ON" if settings.record_traces else "off"
+    traces = _trace_store().all()
+    rated = sum(1 for t in traces if t.rating)
+    console.print(
+        f"Recording: {state} (turn it on with DUMBLEDORE_TRACES=true)\n"
+        f"Stored runs: {len(traces)} ({rated} rated)\n"
+        "Recordings stay on this computer, with secrets, your home folder and your user name removed.",
+        markup=False,
+    )
+
+
+@traces_app.command("list")
+def traces_list(limit: Annotated[int, typer.Option()] = 20) -> None:
+    """Show recent recorded runs."""
+    console = Console(emoji=False)
+    traces = _trace_store().list(limit=limit)
+    if not traces:
+        console.print("Nothing recorded.", markup=False)
+        return
+    for t in traces:
+        question = clean(t.turns[0]["content"] if t.turns else "")[:70].replace(
+            "\n", " "
+        )
+        console.print(
+            f"#{t.id} [{t.outcome}] steps={t.steps} denied={t.denied} errors={t.tool_errors} "
+            f"rating={t.rating or '-'}  {question}",
+            markup=False,
+        )
+
+
+@traces_app.command("show")
+def traces_show(trace_id: Annotated[int, typer.Argument()]) -> None:
+    """Print one recorded run, so you can check what would be exported."""
+    console = Console(emoji=False)
+    found = [t for t in _trace_store().all() if t.id == trace_id]
+    if not found:
+        console.print(f"No run #{trace_id}.", markup=False)
+        raise typer.Exit(code=1)
+    for turn in found[0].turns:
+        console.print(
+            f"[{turn['role']}] {clean(turn['content'])}\n",
+            markup=False,
+            highlight=False,
+        )
+
+
+@traces_app.command("rate")
+def traces_rate(
+    trace_id: Annotated[int, typer.Argument()],
+    rating: Annotated[str, typer.Argument(help="good or bad")],
+) -> None:
+    """Mark a run as a good or bad example. Bad runs are never exported."""
+    console = Console(emoji=False)
+    if rating not in {"good", "bad"} or not _trace_store().rate(trace_id, rating):
+        console.print(
+            "Use: dumbledore traces rate <id> good|bad (with an id that exists).",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    console.print(f"Marked #{trace_id} as {rating}.", markup=False)
+
+
+@traces_app.command("export")
+def traces_export(
+    out: Annotated[
+        Path, typer.Argument(help="Where to write the training file (JSONL).")
+    ],
+    only_rated: Annotated[
+        bool, typer.Option("--only-rated", help="Only runs you marked good.")
+    ] = False,
+    gold: Annotated[
+        bool,
+        typer.Option(
+            "--gold", help="Add the small built-in set of known-correct examples."
+        ),
+    ] = False,
+    validation: Annotated[
+        float, typer.Option(min=0.0, max=0.5, help="Share kept aside for validation.")
+    ] = 0.1,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing files.")
+    ] = False,
+) -> None:
+    """Turn good runs into chat-format training data: OUT.train.jsonl and OUT.valid.jsonl."""
+    from dumbledore.traces.dataset import (
+        build_examples,
+        dedupe,
+        final_scrub,
+        split,
+        stats,
+        write_jsonl,
+    )
+    from dumbledore.traces.gold import gold_examples
+
+    console = Console(emoji=False)
+    examples, skipped = build_examples(_trace_store().all(), only_rated=only_rated)
+    examples = [final_scrub(e) for e in examples]
+    if gold:
+        examples += gold_examples()
+    examples = dedupe(examples)
+    if not examples:
+        console.print(
+            "No examples to export yet. Record some runs, rate a few, or add --gold.",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    train, valid = split(examples, validation)
+    train_path = out.with_name(out.stem + ".train.jsonl")
+    valid_path = out.with_name(out.stem + ".valid.jsonl")
+    try:
+        write_jsonl(train, train_path, force=force)
+        write_jsonl(valid, valid_path, force=force)
+    except FileExistsError as exc:
+        console.print(f"{exc}. Use --force to replace it.", markup=False)
+        raise typer.Exit(code=1) from None
+    info = stats(examples)
+    console.print(
+        f"Wrote {len(train)} training and {len(valid)} validation examples\n"
+        f"  {train_path}\n  {valid_path}\n"
+        f"Tool calls: {info['tool_calls']}\nAbout {info['approx_tokens']} tokens in total.",
+        markup=False,
+    )
+    for reason, count in skipped.most_common():
+        console.print(f"  left out {count}: {reason}", markup=False)
+    console.print(
+        "Read the files before you share them anywhere: they are your own conversations.",
+        markup=False,
+    )
+
+
+@traces_app.command("clear")
+def traces_clear(yes: Annotated[bool, typer.Option("--yes")] = False) -> None:
+    """Delete every recorded run."""
+    console = Console(emoji=False)
+    if not yes and not typer.confirm("Delete ALL recorded runs?", default=False):
+        raise typer.Exit(code=1)
+    console.print(f"Deleted {_trace_store().clear()} run(s).", markup=False)
