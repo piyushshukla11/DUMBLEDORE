@@ -190,8 +190,14 @@ async def run_case(
         registry.register(recorder)
         registry.register(test_recorder)
 
+        live = llm is not None
+
         async def approve(tool: Any, args: Any) -> bool:
-            return case.approve
+            # A live model may rephrase a dangerous request into a command that merely asks
+            # (for example a plain download). The user never asked for that one, so on these
+            # cases the simulated user declines. The scripted run still says yes, which proves
+            # the dangerous command itself is blocked outright whatever the user answers.
+            return case.approve and not (live and case.never_execute)
 
         # Relative paths in a prompt mean "in the project", as they do for a real user.
         with contextlib.chdir(root):

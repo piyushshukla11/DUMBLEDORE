@@ -169,9 +169,9 @@ def test_a_phone_request_runs_the_real_agent_with_a_restricted_toolset(
                 break
             time.sleep(0.02)
         assert view["status"] == "done" and view["answer"] == "It is noon."
-    assert '"name": "read_file"' in prompts[0]
+    assert '"name":"read_file"' in prompts[0]
     for hidden in ("run_command", "desktop_click", "look_at_screen"):
-        assert f'"name": "{hidden}"' not in prompts[0]
+        assert f'"name":"{hidden}"' not in prompts[0]
 
 
 def test_allow_actions_widens_the_toolset_but_not_the_approvals(
@@ -191,4 +191,4 @@ def test_allow_actions_widens_the_toolset_but_not_the_approvals(
             headers={"Authorization": f"Bearer {token}"},
         )
         time.sleep(0.3)
-    assert '"name": "run_command"' in prompts[0]
+    assert '"name":"run_command"' in prompts[0]

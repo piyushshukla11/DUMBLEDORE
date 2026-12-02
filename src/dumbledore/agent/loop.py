@@ -82,8 +82,43 @@ def clean_line(text: str) -> str:
     return " ".join(text.split())[:200]
 
 
+# Keywords that only matter to the validator in code. The model does not need to read them,
+# and on a small local model every token in the prompt costs time on every single step.
+_VALIDATION_ONLY = frozenset(
+    {
+        "title",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minItems",
+        "maxItems",
+    }
+)
+
+
+def _compact(node: Any, *, in_properties: bool = False) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: _compact(value, in_properties=(key == "properties"))
+            for key, value in node.items()
+            # A property *named* "title" is a real argument; only the keyword is dropped.
+            if in_properties or key not in _VALIDATION_ONLY
+        }
+    if isinstance(node, list):
+        return [_compact(item) for item in node]
+    return node
+
+
+def compact_tools_json(schemas: list[dict[str, Any]]) -> str:
+    """The tool list as short JSON: about half the tokens of the indented full schema."""
+    return json.dumps(_compact(schemas), separators=(",", ":"))
+
+
 def build_system_prompt(registry: ToolRegistry, memory: str | None = None) -> str:
-    tools_json = json.dumps(registry.schemas(), indent=2)
+    tools_json = compact_tools_json(registry.schemas())
     system_facts = render_fingerprint()
     return (
         "You are Dumbledore, a local-first developer assistant.\n"
@@ -136,6 +171,13 @@ def _format_tool_feedback(tool_name: str, result: ToolResult) -> str:
         parts.append(f"error: {escape_tool_output(result.error)}")
     body = "\n".join(parts)
     framed = f'<tool_output tool="{tool_name}" ok="{str(result.ok).lower()}">\n{body}\n</tool_output>'
+    if result.ok:
+        # Our own words, outside the frame. Small models tend to call the same tool again
+        # instead of using what came back.
+        framed += (
+            "\n(That call worked. If the result above answers the question, reply now with "
+            '{"answer": "..."}. Otherwise call a different tool.)'
+        )
     if not result.ok:
         # Our own words, outside the frame: the model should change approach, not retry blindly.
         framed += "\n(That call failed. Do not repeat it unchanged: fix the arguments, try another approach, or explain the problem.)"
@@ -341,7 +383,8 @@ async def _run_agent(
                     role="user",
                     content=(
                         f"You already made this exact {tool.name} call. Do not repeat it: "
-                        "use what you learned, try something different, or answer."
+                        'its result is already above. Answer now with {"answer": "..."} using that '
+                        "result, or call a different tool."
                     ),
                 )
             )

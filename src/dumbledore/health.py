@@ -45,6 +45,17 @@ def check_python(version: tuple[int, int] | None = None) -> Check:
     )
 
 
+def model_is_present(target: str, available: list[str]) -> bool:
+    """Is the model on the server? Ollama adds ':latest'; llama-server lists the file path."""
+    if target in available or (":" not in target and f"{target}:latest" in available):
+        return True
+    want = target.removesuffix(".gguf")
+    return any(
+        item.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".gguf") == want
+        for item in available
+    )
+
+
 def check_models(settings: Settings, available: list[str]) -> list[Check]:
     def fix(name: str) -> str:
         if settings.backend == "ollama":
@@ -52,7 +63,7 @@ def check_models(settings: Settings, available: list[str]) -> list[Check]:
         return f"Load {name} in your model server (see `dumbledore model serve`)."
 
     def present(name: str) -> bool:
-        return name in available or (":" not in name and f"{name}:latest" in available)
+        return model_is_present(name, available)
 
     checks = []
     if present(settings.model):

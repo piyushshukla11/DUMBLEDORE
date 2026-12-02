@@ -131,7 +131,7 @@ def test_agent_sees_plugin_tools_and_asks_first(env: Path, monkeypatch) -> None:
     )
     res = runner.invoke(app, ["ask", "count words"], input="y\n")
     assert res.exit_code == 0
-    assert '"name": "wc__word_count"' in prompts[0]
+    assert '"name":"wc__word_count"' in prompts[0]
     assert "Plugin 'wc'" in res.stdout and "Run this action?" in res.stdout
     assert "3 words" in last[1]
 
