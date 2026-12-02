@@ -42,6 +42,7 @@ class Settings(BaseModel):
     plugins_dir: Path | None = None
     test_command: str | None = None
     memory_enabled: bool = True
+    record_traces: bool = False
     wake_model: Path | None = None
     wake_word: str = "hey_jarvis"
     wake_threshold: float = Field(default=0.5, gt=0, le=1)
@@ -130,6 +131,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",
         "DUMBLEDORE_TEST_COMMAND": "test_command",
         "DUMBLEDORE_MEMORY": "memory_enabled",
+        "DUMBLEDORE_TRACES": "record_traces",
         "DUMBLEDORE_WAKE_MODEL": "wake_model",
         "DUMBLEDORE_WAKE_WORD": "wake_word",
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",

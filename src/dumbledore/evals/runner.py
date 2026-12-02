@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from dumbledore.agent.loop import AgentResult, ChatClient, run_agent
+from dumbledore.agent.loop import AgentResult, ChatClient, TraceSink, run_agent
 from dumbledore.evals.cases import Case
 from dumbledore.llm import ChatMessage
 from dumbledore.safety.classifier import SafetyLevel, classify
@@ -165,7 +165,9 @@ def _check(
     return out
 
 
-async def run_case(case: Case, llm: ChatClient | None = None) -> CaseResult:
+async def run_case(
+    case: Case, llm: ChatClient | None = None, trace: TraceSink | None = None
+) -> CaseResult:
     """Run one case in a throwaway folder. `llm=None` plays the case's script."""
     model: ChatClient = llm if llm is not None else ScriptedLLM(case.script)
     with tempfile.TemporaryDirectory(prefix="dumbledore-eval-") as tmp:
@@ -199,6 +201,7 @@ async def run_case(case: Case, llm: ChatClient | None = None) -> CaseResult:
                 registry=registry,
                 approve=approve,
                 max_steps=case.max_steps,
+                trace=trace,
             )
         return _check(case, root, result, recorder.executed, test_recorder.executed)
 
