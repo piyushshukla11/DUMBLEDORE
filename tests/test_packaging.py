@@ -63,3 +63,15 @@ def test_optional_test_dependencies_are_importable() -> None:
 
     for name in ("numpy", "starlette", "uvicorn", "cryptography", "segno"):
         importlib.import_module(name)
+
+
+def test_every_source_folder_is_a_real_package() -> None:
+    # setuptools' package finder skips folders without __init__.py, so the
+    # installed wheel would silently lack them.
+    src = Path(__file__).resolve().parents[1] / "src" / "dumbledore"
+    missing = [
+        str(folder.relative_to(src))
+        for folder in sorted({p.parent for p in src.rglob("*.py")})
+        if "__pycache__" not in folder.parts and not (folder / "__init__.py").exists()
+    ]
+    assert missing == []
