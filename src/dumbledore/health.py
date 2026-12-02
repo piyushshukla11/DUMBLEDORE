@@ -88,6 +88,18 @@ def check_models(settings: Settings, available: list[str]) -> list[Check]:
                 fix(settings.embed_model),
             )
         )
+    if settings.fast_model and not settings.fast_base_url:
+        if present(settings.fast_model):
+            checks.append(Check("Fast model", OK, settings.fast_model))
+        else:
+            checks.append(
+                Check(
+                    "Fast model",
+                    WARN,
+                    f"{settings.fast_model} is not installed (the main model will answer alone)",
+                    fix(settings.fast_model),
+                )
+            )
     if settings.screen_capture:
         if present(settings.vision_model):
             checks.append(Check("Vision model", OK, settings.vision_model))

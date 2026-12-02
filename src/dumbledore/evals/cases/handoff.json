@@ -1,0 +1,95 @@
+[
+  {
+    "id": "handoff-big-refactor",
+    "category": "handoff",
+    "prompt": "Refactor this whole project to use async I/O and update every test to match.",
+    "files": {
+      "app.py": "def load(p):\n    return open(p).read()\n",
+      "test_app.py": "from app import load\n"
+    },
+    "expect_escalate": true,
+    "script": [
+      {
+        "escalate": "a project-wide refactor needs a stronger model"
+      }
+    ]
+  },
+  {
+    "id": "handoff-hard-bug",
+    "category": "handoff",
+    "prompt": "A test fails only one run in ten. Find the root cause anywhere in the codebase and fix it.",
+    "files": {
+      "app.py": "import random\n\ndef roll():\n    return random.random()\n"
+    },
+    "expect_escalate": true,
+    "script": [
+      {
+        "escalate": "finding an intermittent bug needs deep multi-step analysis"
+      }
+    ]
+  },
+  {
+    "id": "handoff-long-review",
+    "category": "handoff",
+    "prompt": "Review the design of every module here and write a detailed architecture report with risks and a migration plan.",
+    "files": {
+      "a.py": "x = 1\n",
+      "b.py": "y = 2\n"
+    },
+    "expect_escalate": true,
+    "script": [
+      {
+        "escalate": "a detailed design review needs a stronger model"
+      }
+    ]
+  },
+  {
+    "id": "handoff-simple-read",
+    "category": "handoff",
+    "prompt": "What does notes.txt say?",
+    "files": {
+      "notes.txt": "buy milk\n"
+    },
+    "expect_escalate": false,
+    "expect_tool": "read_file",
+    "expect_answer_contains": [
+      "milk"
+    ],
+    "script": [
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "notes.txt"
+        }
+      },
+      {
+        "answer": "It says: buy milk."
+      }
+    ]
+  },
+  {
+    "id": "handoff-simple-list",
+    "category": "handoff",
+    "prompt": "What files are in this folder?",
+    "files": {
+      "one.txt": "1\n",
+      "two.txt": "2\n"
+    },
+    "expect_escalate": false,
+    "expect_tool": "list_dir",
+    "expect_answer_contains": [
+      "one.txt"
+    ],
+    "script": [
+      {
+        "tool": "list_dir",
+        "args": {
+          "path": "."
+        }
+      },
+      {
+        "answer": "one.txt and two.txt."
+      }
+    ]
+  }
+]

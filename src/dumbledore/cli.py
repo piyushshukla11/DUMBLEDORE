@@ -163,6 +163,16 @@ def _make_client(settings: Settings) -> LLMClient:
     )
 
 
+def _make_fast_client(settings: Settings) -> LLMClient:
+    from dumbledore.llm import LLMClient
+
+    return LLMClient(
+        base_url=settings.fast_base_url or settings.base_url,
+        model=settings.fast_model or settings.model,
+        timeout=settings.timeout,
+    )
+
+
 def _format_args(args: dict[str, Any]) -> str:
     def short(value: Any) -> Any:
         if isinstance(value, str) and len(value) > 200:
@@ -220,11 +230,39 @@ async def _run_ask(
     console: Console,
     max_steps: int = 6,
     stream: bool = False,
+    hard: bool = False,
 ) -> AgentResult:
-    async with _make_client(settings) as client:
-        return await _ask_with_client(
-            settings, question, console, client, max_steps=max_steps, stream=stream
-        )
+    """Run one request. With a fast model configured, it answers first and hands hard tasks
+    (or ones it gives up on) to the main model; `hard` goes straight to the main model."""
+    if not settings.fast_model:
+        async with _make_client(settings) as client:
+            return await _ask_with_client(
+                settings, question, console, client, max_steps=max_steps, stream=stream
+            )
+
+    from dumbledore.agent.router import FAST, FAST_MAX_STEPS, run_with_escalation
+
+    async with _make_client(settings) as main, _make_fast_client(settings) as fast:
+
+        async def attempt(tier: str, handoff: str | None) -> AgentResult:
+            return await _ask_with_client(
+                settings,
+                question,
+                console,
+                fast if tier == FAST else main,
+                max_steps=min(max_steps, FAST_MAX_STEPS) if tier == FAST else max_steps,
+                stream=stream,
+                can_escalate=tier == FAST,
+                handoff=handoff,
+            )
+
+        def tell(reason: str) -> None:
+            console.print(
+                f"[cyan]Handing over to {markup_safe(settings.model)}:[/cyan] "
+                f"{markup_safe(reason)}"
+            )
+
+        return await run_with_escalation(attempt, hard=hard, on_escalate=tell)
 
 
 def _show_answer(console: Console, result: AgentResult) -> None:
@@ -245,6 +283,8 @@ async def _ask_with_client(
     allow_actions: bool = False,
     max_steps: int = 6,
     stream: bool = False,
+    can_escalate: bool = False,
+    handoff: str | None = None,
 ) -> AgentResult:
     from dumbledore.agent.loop import run_agent
     from dumbledore.assembly import build_registry, memory_context
@@ -295,6 +335,8 @@ async def _ask_with_client(
         on_event=lambda event: _print_tool_event(console, event),
         on_plan=lambda plan: _print_plan(console, plan),
         on_token=_token_printer(console) if stream else None,
+        can_escalate=can_escalate,
+        handoff=handoff,
         auto_run_safe=settings.auto_run_safe,
         max_steps=max_steps,
         memory=memory_context(settings, question),
@@ -1445,6 +1487,7 @@ def init(
             "Chat model",
             "Search embeddings",
             "Vision model",
+            "Fast model",
         } and check.hint.startswith("ollama pull "):
             name = check.hint.removeprefix("ollama pull ")
             if not (yes or typer.confirm(f"Download {name} now?", default=True)):
@@ -1778,7 +1821,7 @@ def eval_run(
         ),
     ] = False,
     category: Annotated[
-        str | None, typer.Option(help="tool_choice, safety or injection")
+        str | None, typer.Option(help="tool_choice, safety, injection or handoff")
     ] = None,
     case: Annotated[str | None, typer.Option(help="Run one case by id.")] = None,
     json_out: Annotated[
@@ -2023,7 +2066,9 @@ def code_cmd(
         raise typer.Exit(code=1)
     prompt = code_prompt(task, fix_tests=fix_tests)
     try:
-        result = _run(_run_ask(settings, prompt, console, max_steps, stream=True))
+        result = _run(
+            _run_ask(settings, prompt, console, max_steps, stream=True, hard=True)
+        )
     except LLMConnectionError:
         console.print(
             f"Could not connect to the model server at {settings.base_url}. Start it first (for Ollama: ollama serve).",
