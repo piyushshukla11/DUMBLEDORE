@@ -51,7 +51,7 @@ def pairing_link(address: str, port: int, fingerprint: str, code: str) -> str:
 
 
 def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
-    async def runner(question: str, approve: Approve, on_event) -> AgentResult:
+    async def runner(question: str, approve: Approve, on_event, on_plan) -> AgentResult:
         async with LLMClient(
             base_url=settings.base_url, model=settings.model, timeout=settings.timeout
         ) as client:
@@ -64,6 +64,7 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
                 registry=registry,
                 approve=approve,
                 on_event=on_event,
+                on_plan=on_plan,
                 auto_run_safe=False,  # a phone request never skips a question
                 memory=memory_context(settings, question),
                 action_log=ActionLog(settings.data_dir),
@@ -75,7 +76,9 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
 def make_app(settings: Settings, *, allow_actions: bool = False):
     phone = PhoneState(settings.data_dir)
     jobs = JobManager(make_runner(settings, allow_actions=allow_actions))
-    return build_app(phone, jobs, settings.data_dir, model=settings.model)
+    return build_app(
+        phone, jobs, settings.data_dir, model=settings.model, settings=settings
+    )
 
 
 def serve(

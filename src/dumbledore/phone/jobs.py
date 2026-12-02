@@ -47,6 +47,8 @@ class Job:
     answer: str = ""
     error: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
+    plan: list[str] = field(default_factory=list)
+    partial: bool = False
     pending: dict[str, Any] | None = None
     created: float = field(default_factory=time.time)
     _decision: asyncio.Future[bool] | None = field(default=None, repr=False)
@@ -59,6 +61,8 @@ class Job:
             "answer": self.answer,
             "error": self.error,
             "events": self.events,
+            "plan": self.plan,
+            "partial": self.partial,
             "pending_approval": self.pending,
         }
 
@@ -138,14 +142,19 @@ class JobManager:
                 }
             )
 
+        def on_plan(items: list[str]) -> None:
+            job.plan = [clean(item)[:200] for item in items[:8]]
+
         try:
-            result = await self._runner(job.question, approve, on_event)
+            result = await self._runner(job.question, approve, on_event, on_plan)
         except asyncio.CancelledError:
             job.status = "cancelled"
             raise
         except Exception as exc:  # noqa: BLE001 - report any failure to the phone, never crash the server
             job.status, job.error = "error", clean(f"{type(exc).__name__}: {exc}")[:300]
             return
+        job.plan = [clean(item)[:200] for item in result.plan[:8]] or job.plan
+        job.partial = result.partial
         if result.ok:
             job.status, job.answer = "done", clean(result.answer)
         else:
