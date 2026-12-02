@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, model_validator
 
 from dumbledore.agent.loop import ChatClient, escape_tool_output
-from dumbledore.llm import LLMError
+from dumbledore.llm_errors import LLMError
 from dumbledore.retrieval.chunker import chunk_text
 from dumbledore.safety.redaction import redact_secrets
 from dumbledore.tools.base import Risk, Tool, ToolResult

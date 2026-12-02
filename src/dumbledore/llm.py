@@ -5,38 +5,23 @@ import json
 import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from typing import Any, Literal, Self, TypeVar
+from typing import Any, Self, TypeVar
 from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
 
+from dumbledore.llm_errors import (
+    LLMConnectionError,
+    LLMError,
+    LLMResponseError,
+    LLMTimeoutError,
+)
+from dumbledore.llm_types import ChatMessage
+
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
 
 T = TypeVar("T", bound=BaseModel)
-
-
-class LLMError(Exception):
-    pass
-
-
-class LLMConnectionError(LLMError):
-    pass
-
-
-class LLMTimeoutError(LLMError):
-    pass
-
-
-class LLMResponseError(LLMError):
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class ChatMessage(BaseModel):
-    role: Literal["system", "user", "assistant", "tool"]
-    content: str
 
 
 def is_local_url(url: str) -> bool:

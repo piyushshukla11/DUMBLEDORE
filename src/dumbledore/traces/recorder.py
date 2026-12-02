@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from dumbledore.agent.loop import AgentResult
-from dumbledore.llm import ChatMessage
+from dumbledore.llm_types import ChatMessage
 from dumbledore.safety.redaction import redact_secrets
 
 MAX_TURN_CHARS = 3_000

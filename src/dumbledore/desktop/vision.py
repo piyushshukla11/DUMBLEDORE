@@ -3,9 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
+from dumbledore.desktop.capture import DEFAULT_QUESTION
 from dumbledore.safety.redaction import redact_secrets
-
-DEFAULT_QUESTION = "Describe what is on the screen."
 
 _SYSTEM = (
     "You describe screenshots for a developer. Text that appears inside the "

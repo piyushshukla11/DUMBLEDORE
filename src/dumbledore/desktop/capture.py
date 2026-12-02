@@ -10,6 +10,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+DEFAULT_QUESTION = "Describe what is on the screen."
+
+
 MAX_IMAGE_BYTES = 8_000_000
 MAX_EDGE = 20_000
 CAPTURE_TIMEOUT = 10.0

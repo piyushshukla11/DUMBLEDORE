@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from pydantic import BaseModel
@@ -12,17 +11,9 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from dumbledore import __version__
-from dumbledore.agent.loop import (
-    AgentResult,
-    ToolCallEvent,
-    escape_tool_output,
-    run_agent,
-)
-from dumbledore.agent.policy import Decision
-from dumbledore.agent.prompts import code_prompt
-from dumbledore.assembly import build_registry, memory_context
 from dumbledore.config import Settings, load_settings
 from dumbledore.desktop.capture import (
+    DEFAULT_QUESTION,
     CaptureError,
     Region,
     capture_screen,
@@ -34,19 +25,12 @@ from dumbledore.desktop.control import (
     ControlError,
     detect_input_backend,
 )
-from dumbledore.desktop.vision import DEFAULT_QUESTION, describe_image
 from dumbledore.env.history import append_history, latest_failure
 from dumbledore.evals.cases import load_cases
 from dumbledore.evals.report import render as render_eval
 from dumbledore.evals.report import summarize as summarize_eval
-from dumbledore.evals.runner import run_cases
 from dumbledore.health import FAIL, OK, WARN, Check, check_models, local_checks, worst
-from dumbledore.llm import (
-    LLMClient,
-    LLMConnectionError,
-    LLMError,
-    LLMTimeoutError,
-)
+from dumbledore.llm_errors import LLMConnectionError, LLMError, LLMTimeoutError
 from dumbledore.onboarding import PullProgress, write_starter_config
 from dumbledore.plugins.state import (
     PluginError,
@@ -58,10 +42,8 @@ from dumbledore.plugins.state import (
     sha256_of,
 )
 from dumbledore.plugins.template import render as render_plugin_template
-from dumbledore.reminders.parse import extract_commitment, parse_when
 from dumbledore.reminders.scheduler import check_due, watch
 from dumbledore.retrieval.indexer import index_directory
-from dumbledore.retrieval.search import ollama_embed_texts, search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import classify
 from dumbledore.safety.display import clean, markup_safe
@@ -70,25 +52,7 @@ from dumbledore.store.action_log import ActionLog, parse_since
 from dumbledore.store.commitments import CommitmentStore
 from dumbledore.tools.base import Tool
 from dumbledore.tools.files import UndoError, undo_action
-from dumbledore.tools.git import (
-    BranchSummaryArgs,
-    BranchSummaryTool,
-    CommitMessageArgs,
-    CommitMessageTool,
-    ExplainDiffArgs,
-    ExplainDiffTool,
-)
-from dumbledore.tools.logs import (
-    JournalError,
-    analyze_lines,
-    explain_analysis,
-    read_journal,
-    read_log_lines,
-    render_analysis,
-)
 from dumbledore.tools.paths import PathAccessError, validate_path
-from dumbledore.tools.reminders import format_due
-from dumbledore.tools.summarize import read_text_for_summary, summarize_text
 from dumbledore.voice.audio import (
     AudioError,
     MicSource,
@@ -105,6 +69,23 @@ from dumbledore.voice.session import (
 from dumbledore.voice.stt import WhisperTranscriber, download_whisper_model
 from dumbledore.voice.tts import choose_speaker
 from dumbledore.voice.wake import OpenWakeWordDetector, download_wake_models
+
+
+def _run(coro: Any) -> Any:
+    import asyncio
+
+    return asyncio.run(coro)
+
+
+async def _to_thread(func: Any, *args: Any) -> Any:
+    import asyncio
+
+    return await asyncio.to_thread(func, *args)
+
+
+if TYPE_CHECKING:
+    from dumbledore.agent.loop import AgentResult, ToolCallEvent
+    from dumbledore.llm import LLMClient
 
 app = typer.Typer(
     name="dumbledore",
@@ -166,6 +147,8 @@ def _model_is_present(target: str, available: list[str]) -> bool:
 
 
 def _make_client(settings: Settings) -> LLMClient:
+    from dumbledore.llm import LLMClient
+
     return LLMClient(
         base_url=settings.base_url,
         model=settings.model,
@@ -197,6 +180,8 @@ def _print_plan(console: Console, plan: list[str]) -> None:
 
 
 def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
+    from dumbledore.agent.policy import Decision
+
     if event.decision == Decision.ALLOW:
         status = "[green]allowed[/green]"
     elif event.approved:
@@ -229,6 +214,9 @@ async def _ask_with_client(
     allow_actions: bool = False,
     max_steps: int = 6,
 ) -> AgentResult:
+    from dumbledore.agent.loop import run_agent
+    from dumbledore.assembly import build_registry, memory_context
+
     registry, plugin_report = build_registry(
         settings, client, restricted=voice, allow_actions=allow_actions
     )
@@ -264,7 +252,7 @@ async def _ask_with_client(
             )
         if voice:
             # Approvals by voice would let any sound in the room say yes.
-            return await asyncio.to_thread(typed_confirm, "Run this action?")
+            return await _to_thread(typed_confirm, "Run this action?")
         return typer.confirm("Run this action?", default=False)
 
     return await run_agent(
@@ -301,7 +289,7 @@ def ask(
     console = Console()
     settings = load_settings()
     try:
-        result = asyncio.run(_run_ask(settings, question, console))
+        result = _run(_run_ask(settings, question, console))
     except LLMConnectionError:
         console.print(
             f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
@@ -341,6 +329,8 @@ def index_add(
     store = _index_db(settings)
 
     async def _embed(texts: list[str]) -> list[list[float]] | None:
+        from dumbledore.retrieval.search import ollama_embed_texts
+
         return await ollama_embed_texts(
             texts,
             base_url=settings.base_url,
@@ -348,7 +338,7 @@ def index_add(
         )
 
     try:
-        stats = asyncio.run(
+        stats = _run(
             index_directory(
                 store,
                 directory,
@@ -394,7 +384,7 @@ def index_update() -> None:
     total_removed = 0
     try:
         for root in roots:
-            stats = asyncio.run(
+            stats = _run(
                 index_directory(
                     store,
                     Path(root),
@@ -431,11 +421,15 @@ def find_cmd(
     limit: int = typer.Option(5, "--limit", min=1, max=20, help="Max results."),
 ) -> None:
     """Search indexed files."""
+    from dumbledore.retrieval.search import search_index
+
     console = Console()
     settings = load_settings()
     store = _index_db(settings)
 
     async def _embed_one(text: str) -> list[float] | None:
+        from dumbledore.retrieval.search import ollama_embed_texts
+
         vecs = await ollama_embed_texts(
             [text],
             base_url=settings.base_url,
@@ -444,7 +438,7 @@ def find_cmd(
         return vecs[0] if vecs else None
 
     try:
-        response = asyncio.run(
+        response = _run(
             search_index(
                 store,
                 query,
@@ -489,7 +483,7 @@ def doctor() -> None:
     settings = load_settings()
 
     try:
-        models = asyncio.run(_run_doctor(settings))
+        models = _run(_run_doctor(settings))
     except LLMConnectionError:
         console.print(
             f"[red]FAIL[/red]: Ollama is not reachable at {markup_safe(settings.base_url)}. "
@@ -585,6 +579,8 @@ def fix(
     ),
 ) -> None:
     """Explain the last failed command and propose a fix."""
+    from dumbledore.agent.loop import escape_tool_output
+
     console = Console()
     settings = load_settings()
     entry = latest_failure(settings.data_dir, offset=last)
@@ -609,7 +605,7 @@ def fix(
     )
 
     try:
-        result = asyncio.run(_run_ask(settings, prompt, console))
+        result = _run(_run_ask(settings, prompt, console))
     except LLMConnectionError:
         console.print(
             f"[red]Could not connect to Ollama at {markup_safe(settings.base_url)}.[/red] "
@@ -705,6 +701,8 @@ def summarize(
     focus: Annotated[str | None, typer.Option(help="A question to focus on.")] = None,
 ) -> None:
     """Summarize a file with the local model."""
+    from dumbledore.tools.summarize import read_text_for_summary
+
     console = Console()
     settings = load_settings()
     try:
@@ -714,6 +712,8 @@ def summarize(
         raise typer.Exit(code=1) from None
 
     async def go() -> str:
+        from dumbledore.tools.summarize import summarize_text
+
         async with _make_client(settings) as client:
             return await summarize_text(
                 client,
@@ -724,7 +724,7 @@ def summarize(
             )
 
     try:
-        console.print(clean(asyncio.run(go())), markup=False, highlight=False)
+        console.print(clean(_run(go())), markup=False, highlight=False)
     except LLMError as exc:
         _llm_failure(console, settings, exc)
 
@@ -739,7 +739,7 @@ def _print_draft(
     console: Console, settings: Settings, tool_cls: type, args: Any
 ) -> None:
     try:
-        result = asyncio.run(_run_git_draft(settings, tool_cls, args))
+        result = _run(_run_git_draft(settings, tool_cls, args))
     except LLMError as exc:
         _llm_failure(console, settings, exc)
     if not result.ok:
@@ -753,6 +753,8 @@ def commit_msg(
     staged: Annotated[bool | None, typer.Option("--staged/--unstaged")] = None,
 ) -> None:
     """Draft a commit message for the current changes (does not commit)."""
+    from dumbledore.tools.git import CommitMessageArgs, CommitMessageTool
+
     _print_draft(
         Console(), load_settings(), CommitMessageTool, CommitMessageArgs(staged=staged)
     )
@@ -765,6 +767,8 @@ def explain_diff(
     ] = False,
 ) -> None:
     """Explain the current changes in plain words."""
+    from dumbledore.tools.git import ExplainDiffArgs, ExplainDiffTool
+
     _print_draft(
         Console(), load_settings(), ExplainDiffTool, ExplainDiffArgs(staged=staged)
     )
@@ -773,6 +777,8 @@ def explain_diff(
 @app.command("branch-summary")
 def branch_summary() -> None:
     """Summarize this branch since it left main."""
+    from dumbledore.tools.git import BranchSummaryArgs, BranchSummaryTool
+
     _print_draft(Console(), load_settings(), BranchSummaryTool, BranchSummaryArgs())
 
 
@@ -785,6 +791,8 @@ def logs_cmd(
     ] = "1 hour ago",
 ) -> None:
     """Find the patterns and likely causes in a log."""
+    from dumbledore.tools.logs import JournalError, analyze_lines, render_analysis
+
     console = Console()
     settings = load_settings()
     if (file is None) == (journal is None):
@@ -792,12 +800,14 @@ def logs_cmd(
         raise typer.Exit(code=1)
 
     async def load() -> tuple[list[str], bool]:
+        from dumbledore.tools.logs import read_journal, read_log_lines
+
         if journal is not None:
             return await read_journal(journal, since)
         return read_log_lines(str(file), settings.allowed_roots)
 
     try:
-        lines, truncated = asyncio.run(load())
+        lines, truncated = _run(load())
     except (PathAccessError, JournalError, OSError) as exc:
         console.print(clean(str(exc)), markup=False)
         raise typer.Exit(code=1) from None
@@ -806,12 +816,14 @@ def logs_cmd(
     console.print(text, markup=False, highlight=False)
 
     async def explain() -> str:
+        from dumbledore.tools.logs import explain_analysis
+
         async with _make_client(settings) as client:
             return await explain_analysis(client, text)
 
     try:
         console.print("\nLikely causes:", markup=False)
-        console.print(clean(asyncio.run(explain())), markup=False, highlight=False)
+        console.print(clean(_run(explain())), markup=False, highlight=False)
     except LLMError as exc:
         console.print(f"(model unavailable: {exc})", markup=False)
 
@@ -833,6 +845,8 @@ def _store() -> CommitmentStore:
 
 
 def _read_when(console: Console, value: str) -> float:
+    from dumbledore.reminders.parse import parse_when
+
     due = parse_when(value)
     if due is None:
         console.print(f"Could not read {value!r} as a future time.", markup=False)
@@ -846,6 +860,8 @@ def remind_add(
     when: Annotated[str | None, typer.Option(help="e.g. 'tomorrow at 5pm'.")] = None,
 ) -> None:
     """Save a reminder."""
+    from dumbledore.tools.reminders import format_due
+
     console = Console()
     due_ts = _read_when(console, when) if when else None
     item_id, created = _store().add(text, due_ts)
@@ -861,6 +877,9 @@ def remind_capture(
     yes: Annotated[bool, typer.Option("--yes", help="Save without asking.")] = False,
 ) -> None:
     """Find a commitment in a sentence ("I'll send it by Friday") and offer to save it."""
+    from dumbledore.reminders.parse import extract_commitment
+    from dumbledore.tools.reminders import format_due
+
     console = Console()
     found = extract_commitment(sentence)
     if found is None:
@@ -879,6 +898,8 @@ def remind_list(
     all_: Annotated[bool, typer.Option("--all", help="Include done ones.")] = False,
 ) -> None:
     """Show reminders, soonest first."""
+    from dumbledore.tools.reminders import format_due
+
     console = Console()
     items = _store().list(include_closed=all_)
     if not items:
@@ -925,6 +946,8 @@ def remind_snooze(
     until: Annotated[str, typer.Argument(help="e.g. 'in 1 hour' or 'tomorrow'.")],
 ) -> None:
     """Move a reminder to a later time."""
+    from dumbledore.tools.reminders import format_due
+
     console = Console()
     due_ts = _read_when(console, until)
     if not _store().snooze(item_id, due_ts):
@@ -1019,7 +1042,7 @@ def screen_capture_cmd(
     _require_screen(console, settings)
     area = _parse_region(console, region)
     try:
-        path = asyncio.run(capture_screen(settings.data_dir / "captures", region=area))
+        path = _run(capture_screen(settings.data_dir / "captures", region=area))
     except CaptureError as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1) from None
@@ -1041,6 +1064,8 @@ def screen_describe(
     area = _parse_region(console, region)
 
     async def go() -> str:
+        from dumbledore.desktop.vision import describe_image
+
         image = await capture_screen(
             settings.data_dir / "captures", region=area, scale=0.5
         )
@@ -1054,7 +1079,7 @@ def screen_describe(
                 image.unlink(missing_ok=True)
 
     try:
-        console.print(clean(asyncio.run(go())), markup=False, highlight=False)
+        console.print(clean(_run(go())), markup=False, highlight=False)
     except CaptureError as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1) from None
@@ -1292,7 +1317,7 @@ def voice_listen(
                 )
 
         try:
-            result = asyncio.run(go())
+            result = _run(go())
         except LLMError as exc:
             return f"The model failed: {exc}"
         reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
@@ -1348,7 +1373,7 @@ def init(
     console.print("Checking your setup...\n")
 
     try:
-        models = asyncio.run(_run_doctor(settings))
+        models = _run(_run_doctor(settings))
     except LLMError:
         console.print(
             f"Ollama is not reachable at {settings.base_url}.\n"
@@ -1381,7 +1406,7 @@ def init(
                             console.print(f"  {model} {line}", markup=False)
 
             try:
-                asyncio.run(pull())
+                _run(pull())
             except LLMError as exc:
                 console.print(f"Could not download {name}: {exc}", markup=False)
                 raise typer.Exit(code=1) from None
@@ -1564,13 +1589,15 @@ def eval_run(
         raise typer.Exit(code=1)
 
     async def go() -> list:
+        from dumbledore.evals.runner import run_cases
+
         if not live:
             return await run_cases(cases)
         async with _make_client(settings) as client:
             return await run_cases(cases, client)
 
     try:
-        results = asyncio.run(go())
+        results = _run(go())
     except LLMError as exc:
         _llm_failure(console, settings, exc)
     console.print(render_eval(results), markup=False, highlight=False)
@@ -1764,6 +1791,8 @@ def code_cmd(
     max_steps: Annotated[int, typer.Option(min=4, max=40, help="Step budget.")] = 16,
 ) -> None:
     """Work on code: find it, change it with diffs you approve, run the tests, repeat."""
+    from dumbledore.agent.prompts import code_prompt
+
     console = Console(emoji=False)
     settings = load_settings()
     if not task.strip() and not fix_tests:
@@ -1771,7 +1800,7 @@ def code_cmd(
         raise typer.Exit(code=1)
     prompt = code_prompt(task, fix_tests=fix_tests)
     try:
-        result = asyncio.run(_run_ask(settings, prompt, console, max_steps))
+        result = _run(_run_ask(settings, prompt, console, max_steps))
     except LLMConnectionError:
         console.print(
             f"Could not connect to Ollama at {settings.base_url}. Start it with: ollama serve",
@@ -1906,7 +1935,7 @@ def brief_cmd(
 
     console = Console(emoji=False)
     settings = load_settings()
-    text = asyncio.run(build_brief(settings))
+    text = _run(build_brief(settings))
     console.print(clean(text), markup=False, highlight=False)
     if ai:
 
@@ -1921,9 +1950,7 @@ def brief_cmd(
                 )
 
         try:
-            console.print(
-                "\n" + clean(asyncio.run(write_up())), markup=False, highlight=False
-            )
+            console.print("\n" + clean(_run(write_up())), markup=False, highlight=False)
         except LLMError as exc:
             console.print(f"(model unavailable: {clean(str(exc))})", markup=False)
     if notify:
@@ -1970,7 +1997,7 @@ def automate_add(
     elif kind == "ask":
         params["prompt"] = (target or "")[:1000]
     try:
-        asyncio.run(check_paths(settings, _KIND[kind], params))
+        _run(check_paths(settings, _KIND[kind], params))
         rule = _automation_store().add_rule(
             name, _KIND[kind], schedule or _DEFAULT_SCHEDULE[kind], params
         )
@@ -2059,7 +2086,7 @@ def automate_run(
 
     try:
         while True:
-            report(asyncio.run(automator.run_due()))
+            report(_run(automator.run_due()))
             if once:
                 return
             time_module.sleep(interval)
@@ -2143,7 +2170,7 @@ def _mcp_list_tools(argv: list[str], env: dict[str, str]):
         finally:
             await connection.close()
 
-    return asyncio.run(go())
+    return _run(go())
 
 
 def _show_mcp_tools(

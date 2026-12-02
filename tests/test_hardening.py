@@ -100,7 +100,7 @@ def test_find_snippets_from_files_cannot_inject_markup(env: Path, monkeypatch) -
     async def no_embeddings(*args, **kwargs):
         return None
 
-    monkeypatch.setattr("dumbledore.cli.ollama_embed_texts", no_embeddings)
+    monkeypatch.setattr("dumbledore.retrieval.search.ollama_embed_texts", no_embeddings)
     assert runner.invoke(app, ["index", "add", "."]).exit_code == 0
     res = runner.invoke(app, ["find", "deploy"])
     assert res.exit_code == 0 and "[/bold]" in res.stdout
