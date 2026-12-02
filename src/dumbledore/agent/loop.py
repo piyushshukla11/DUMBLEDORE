@@ -177,7 +177,7 @@ async def _request_step(
         )
 
 
-async def run_agent(
+async def _run_agent(
     question: str,
     *,
     llm: ChatClient,
@@ -442,3 +442,13 @@ async def _finish_with_best_effort(
     return AgentResult(
         ok=False, error=step_limit_error, steps=max_steps, events=events, plan=plan
     )
+
+
+async def run_agent(question: str, **kwargs: Any) -> AgentResult:
+    """Run the loop. Helper programs the tools started (MCP servers) end with the run."""
+    from dumbledore.mcp.client import shutdown_all
+
+    try:
+        return await _run_agent(question, **kwargs)
+    finally:
+        await shutdown_all()

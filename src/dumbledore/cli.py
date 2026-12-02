@@ -146,6 +146,11 @@ automate_app = typer.Typer(
 app.add_typer(automate_app, name="automate")
 inbox_app = typer.Typer(help="What your automations found.", no_args_is_help=True)
 app.add_typer(inbox_app, name="inbox")
+mcp_app = typer.Typer(
+    help="Use tools from MCP servers (programs you choose to trust).",
+    no_args_is_help=True,
+)
+app.add_typer(mcp_app, name="mcp")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -2104,3 +2109,213 @@ def inbox_clear() -> None:
     Console(emoji=False).print(
         f"Deleted {_automation_store().clear_inbox()} item(s).", markup=False
     )
+
+
+def _mcp_list_tools(argv: list[str], env: dict[str, str]):
+    """Start the server just long enough to read its tool list."""
+    from dumbledore.mcp.client import McpConnection
+    from dumbledore.mcp.state import sanitize_tools
+
+    async def go():
+        connection = McpConnection(argv, env)
+        try:
+            return sanitize_tools(await connection.list_tools()), connection.server_info
+        finally:
+            await connection.close()
+
+    return asyncio.run(go())
+
+
+def _show_mcp_tools(
+    console: Console, tools: list[dict], dropped: int, auto_read: bool
+) -> None:
+    for tool in tools:
+        if tool["destructive"]:
+            risk = "destructive (always asks)"
+        elif tool["read_only"] and auto_read:
+            risk = "read-only (runs without asking)"
+        elif tool["read_only"]:
+            risk = "claims read-only, but asks first"
+        else:
+            risk = "asks first"
+        console.print(
+            f"  {tool['name']}: {tool['description'] or '(no description)'}  [{risk}]",
+            markup=False,
+        )
+    if dropped:
+        console.print(
+            f"  ({dropped} tool(s) skipped: malformed, duplicate or too many)",
+            markup=False,
+        )
+
+
+@mcp_app.command("add")
+def mcp_add(
+    name: Annotated[str, typer.Argument(help="A short name, e.g. files")],
+    command: Annotated[list[str], typer.Argument(help="The server command, after --")],
+    env: Annotated[
+        list[str],
+        typer.Option(
+            "--env", help="KEY=VALUE to give the server (nothing else is passed on)"
+        ),
+    ] = [],  # noqa: B006 - typer needs a list default
+    auto_read: Annotated[
+        bool,
+        typer.Option(
+            "--auto-read",
+            help="Let tools the server marks read-only run without asking.",
+        ),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask first.")] = False,
+) -> None:
+    """Connect an MCP server:  dumbledore mcp add NAME -- command args..."""
+    from dumbledore.mcp.client import McpError
+    from dumbledore.mcp.state import (
+        ENV_NAME_RE,
+        McpState,
+        McpStateError,
+        ServerEntry,
+        check_server_name,
+        resolve_executable,
+        sha256_of,
+    )
+
+    console = Console(emoji=False)
+    settings = load_settings()
+    granted: dict[str, str] = {}
+    try:
+        check_server_name(name)
+        for item in env:
+            key, _, value = item.partition("=")
+            if not ENV_NAME_RE.match(key) or not _:
+                raise McpStateError(f"--env needs KEY=VALUE, got {item!r}")
+            granted[key] = value
+        exe = resolve_executable(command[0])
+    except McpStateError as exc:
+        console.print(clean(str(exc)), markup=False)
+        raise typer.Exit(code=1) from None
+    digest = sha256_of(exe)
+    console.print(
+        f"This will run {exe}\n  arguments: {clean(' '.join(command[1:])) or '(none)'}\n"
+        f"  SHA-256: {digest}\n  environment given to it: {', '.join(sorted(granted)) or 'none (only PATH, HOME, LANG)'}\n\n"
+        "An MCP server is a program that runs with your user's permissions. Only add one you "
+        "have read or trust. Dumbledore will ask before each tool it offers does anything, "
+        "and will stop using the server if the program file changes.",
+        markup=False,
+    )
+    if not yes and not typer.confirm(
+        "Start it once to read its tool list?", default=False
+    ):
+        raise typer.Exit(code=1)
+    try:
+        (tools, dropped), info = _mcp_list_tools(command, granted)
+    except McpError as exc:
+        console.print(f"Could not read the tools: {clean(str(exc))}", markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"Server says it is {clean(str(info.get('name', 'unknown')))} with {len(tools)} tool(s):",
+        markup=False,
+    )
+    _show_mcp_tools(console, tools, dropped, auto_read)
+    McpState(settings.data_dir).put(
+        name,
+        ServerEntry(
+            argv=list(command),
+            exe=str(exe),
+            exe_sha256=digest,
+            env=granted,
+            auto_read=auto_read,
+            tools=tools,
+        ),
+    )
+    console.print(
+        f"Added {name}. Its tools appear as mcp_{name}__<tool>.", markup=False
+    )
+
+
+@mcp_app.command("list")
+def mcp_list() -> None:
+    """Show connected servers."""
+    from dumbledore.mcp.state import McpState
+
+    console = Console(emoji=False)
+    servers = McpState(load_settings().data_dir).load()
+    if not servers:
+        console.print(
+            "No MCP servers. Add one with: dumbledore mcp add NAME -- command",
+            markup=False,
+        )
+        return
+    for name, entry in servers.items():
+        status = "ok" if McpState.unchanged(entry) else "PROGRAM CHANGED (not used)"
+        console.print(
+            f"{name}  {len(entry.tools)} tool(s)  [{status}]  {clean(' '.join(entry.argv))}",
+            markup=False,
+        )
+
+
+@mcp_app.command("tools")
+def mcp_tools(name: Annotated[str, typer.Argument()]) -> None:
+    """Show a server's tools as the assistant will see them."""
+    from dumbledore.mcp.state import McpState
+
+    console = Console(emoji=False)
+    entry = McpState(load_settings().data_dir).load().get(name)
+    if entry is None:
+        console.print(f"No MCP server called {name}.", markup=False)
+        raise typer.Exit(code=1)
+    _show_mcp_tools(console, entry.tools, 0, entry.auto_read)
+
+
+@mcp_app.command("refresh")
+def mcp_refresh(
+    name: Annotated[str, typer.Argument()],
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask first.")] = False,
+) -> None:
+    """Re-read a server's tools after you have reviewed an updated program."""
+    from dumbledore.mcp.client import McpError
+    from dumbledore.mcp.state import McpState, resolve_executable, sha256_of
+
+    console = Console(emoji=False)
+    settings = load_settings()
+    state = McpState(settings.data_dir)
+    entry = state.load().get(name)
+    if entry is None:
+        console.print(f"No MCP server called {name}.", markup=False)
+        raise typer.Exit(code=1)
+    exe = resolve_executable(entry.argv[0])
+    digest = sha256_of(exe)
+    console.print(
+        f"{exe}\n  SHA-256: {digest} ({'unchanged' if digest == entry.exe_sha256 else 'CHANGED'})",
+        markup=False,
+    )
+    if not yes and not typer.confirm(
+        "Trust this program and read its tools again?", default=False
+    ):
+        raise typer.Exit(code=1)
+    try:
+        (tools, dropped), _ = _mcp_list_tools(entry.argv, entry.env)
+    except McpError as exc:
+        console.print(f"Could not read the tools: {clean(str(exc))}", markup=False)
+        raise typer.Exit(code=1) from None
+    old = {t["name"] for t in entry.tools}
+    new = {t["name"] for t in tools}
+    entry.exe, entry.exe_sha256, entry.tools = str(exe), digest, tools
+    state.put(name, entry)
+    for added in sorted(new - old):
+        console.print(f"  new tool: {added}", markup=False)
+    for gone in sorted(old - new):
+        console.print(f"  removed: {gone}", markup=False)
+    _show_mcp_tools(console, tools, dropped, entry.auto_read)
+
+
+@mcp_app.command("remove")
+def mcp_remove(name: Annotated[str, typer.Argument()]) -> None:
+    """Disconnect a server."""
+    from dumbledore.mcp.state import McpState
+
+    console = Console(emoji=False)
+    if not McpState(load_settings().data_dir).remove(name):
+        console.print(f"No MCP server called {name}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Removed {name}.", markup=False)
