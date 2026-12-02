@@ -3,6 +3,8 @@ from __future__ import annotations
 from dumbledore.agent.loop import ChatClient
 from dumbledore.config import Settings
 from dumbledore.desktop.control import ControlSession
+from dumbledore.mcp.state import McpState
+from dumbledore.mcp.tools import register_mcp
 from dumbledore.plugins.loader import LoadReport, register_plugins
 from dumbledore.plugins.state import PluginState
 from dumbledore.tools.base import ToolRegistry
@@ -49,6 +51,8 @@ def build_registry(
         allowed_roots=settings.allowed_roots,
         data_dir=settings.data_dir,
     )
+    problems = register_mcp(registry, McpState(settings.data_dir))
+    report.problems.update({f"mcp:{k}": v for k, v in problems.items()})
     if restricted:
         registry = voice_registry(registry, allow_actions=allow_actions)
     return registry, report
