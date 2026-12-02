@@ -20,7 +20,7 @@ from dumbledore.agent.loop import (
 )
 from dumbledore.agent.policy import Decision
 from dumbledore.agent.prompts import code_prompt
-from dumbledore.assembly import build_registry
+from dumbledore.assembly import build_registry, memory_context
 from dumbledore.config import Settings, load_settings
 from dumbledore.desktop.capture import (
     CaptureError,
@@ -135,6 +135,10 @@ eval_app = typer.Typer(
 app.add_typer(eval_app, name="eval")
 phone_app = typer.Typer(help="Link a phone to this computer.", no_args_is_help=True)
 app.add_typer(phone_app, name="phone")
+memory_app = typer.Typer(
+    help="What Dumbledore remembers about you and your work.", no_args_is_help=True
+)
+app.add_typer(memory_app, name="memory")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -247,6 +251,7 @@ async def _ask_with_client(
         on_plan=lambda plan: _print_plan(console, plan),
         auto_run_safe=settings.auto_run_safe,
         max_steps=max_steps,
+        memory=memory_context(settings, question),
         action_log=ActionLog(settings.data_dir),
     )
 
@@ -1753,3 +1758,92 @@ def code_cmd(
             "(Out of steps: this may be unfinished. Review the changes with git diff.)",
             markup=False,
         )
+
+
+def _memory_store():
+    from dumbledore.store.memory import MemoryStore
+
+    return MemoryStore(load_settings().data_dir)
+
+
+@memory_app.command("add")
+def memory_add(
+    text: Annotated[
+        str, typer.Argument(help="One short fact, e.g. 'I use pytest and ruff'.")
+    ],
+    kind: Annotated[
+        str, typer.Option(help="fact, preference, project or decision")
+    ] = "fact",
+    pin: Annotated[
+        bool, typer.Option("--pin", help="Always include it in conversations.")
+    ] = False,
+) -> None:
+    """Save a note."""
+    from dumbledore.store.memory import MemoryStoreError
+
+    console = Console(emoji=False)
+    try:
+        memory_id, created = _memory_store().add(text, kind=kind, pinned=pin)
+    except MemoryStoreError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"{'Saved' if created else 'Already saved'} #{memory_id}", markup=False
+    )
+
+
+@memory_app.command("list")
+def memory_list(kind: Annotated[str | None, typer.Option()] = None) -> None:
+    """Show saved notes, pinned first."""
+    console = Console(emoji=False)
+    notes = _memory_store().list(kind=kind)
+    if not notes:
+        console.print(
+            "Nothing saved yet. Add a note with `dumbledore memory add`.", markup=False
+        )
+        return
+    for note in notes:
+        pin = " [pinned]" if note.pinned else ""
+        console.print(f"#{note.id} ({note.kind}){pin} {clean(note.text)}", markup=False)
+
+
+@memory_app.command("search")
+def memory_search(query: Annotated[str, typer.Argument()]) -> None:
+    """Find notes about something."""
+    console = Console(emoji=False)
+    found = _memory_store().search(query)
+    if not found:
+        console.print("No matching notes.", markup=False)
+        return
+    for note in found:
+        console.print(f"#{note.id} ({note.kind}) {clean(note.text)}", markup=False)
+
+
+@memory_app.command("forget")
+def memory_forget(memory_id: Annotated[int, typer.Argument()]) -> None:
+    """Delete one note."""
+    console = Console(emoji=False)
+    if not _memory_store().forget(memory_id):
+        console.print(f"No note #{memory_id}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"Forgot #{memory_id}.", markup=False)
+
+
+@memory_app.command("clear")
+def memory_clear(
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask.")] = False,
+) -> None:
+    """Delete every note."""
+    console = Console(emoji=False)
+    if not yes and not typer.confirm("Delete ALL saved notes?", default=False):
+        raise typer.Exit(code=1)
+    console.print(f"Deleted {_memory_store().clear()} note(s).", markup=False)
+
+
+@memory_app.command("export")
+def memory_export() -> None:
+    """Print every note as JSON, so you can read or back them up."""
+    import json
+
+    notes = [n.model_dump() for n in _memory_store().list(limit=1000)]
+    typer.echo(json.dumps(notes, indent=2))

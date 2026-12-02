@@ -26,6 +26,7 @@ from dumbledore.tools.git import (
     GitStatusTool,
 )
 from dumbledore.tools.logs import AnalyzeLogTool
+from dumbledore.tools.memory import ForgetTool, RecallTool, RememberTool
 from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import AddReminderTool, ListRemindersTool
 from dumbledore.tools.screen import LookAtScreenTool
@@ -285,6 +286,9 @@ def register_builtin_tools(
         registry.register(WriteFileTool(roots, data_dir))
         registry.register(MoveFileTool(roots, data_dir))
         registry.register(ApplyPatchTool(roots, data_dir))
+        registry.register(RememberTool(data_dir))
+        registry.register(RecallTool(data_dir))
+        registry.register(ForgetTool(data_dir))
         registry.register(AddReminderTool(data_dir))
         registry.register(ListRemindersTool(data_dir))
     registry.register(RepoMapTool(roots))
