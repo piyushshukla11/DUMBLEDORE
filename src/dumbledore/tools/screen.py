@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from dumbledore.desktop.capture import CaptureError, Region, capture_screen
 from dumbledore.desktop.vision import DEFAULT_QUESTION, VisionClient, describe_image
-from dumbledore.llm import LLMError
+from dumbledore.llm_errors import LLMError
 from dumbledore.tools.base import Risk, Tool, ToolResult
 
 

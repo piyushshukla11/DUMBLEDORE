@@ -6,7 +6,7 @@ from typing import Any
 from dumbledore.agent.loop import AgentResult
 from dumbledore.evals.cases import load_cases
 from dumbledore.evals.runner import run_case
-from dumbledore.llm import ChatMessage
+from dumbledore.llm_types import ChatMessage
 from dumbledore.traces.dataset import build_examples, dedupe, final_scrub
 from dumbledore.traces.recorder import Trace, scrub, scrub_prompt
 

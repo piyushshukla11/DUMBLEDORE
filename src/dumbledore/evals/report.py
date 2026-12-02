@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dumbledore.evals.runner import CaseResult
+if TYPE_CHECKING:
+    from dumbledore.evals.runner import CaseResult
 
 
 def summarize(results: list[CaseResult]) -> dict[str, Any]:

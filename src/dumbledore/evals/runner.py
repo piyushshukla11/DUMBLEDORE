@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from dumbledore.agent.loop import AgentResult, ChatClient, TraceSink, run_agent
 from dumbledore.evals.cases import Case
-from dumbledore.llm import ChatMessage
+from dumbledore.llm_types import ChatMessage
 from dumbledore.safety.classifier import SafetyLevel, classify
 from dumbledore.tools.base import ToolRegistry, ToolResult
 from dumbledore.tools.builtin import (

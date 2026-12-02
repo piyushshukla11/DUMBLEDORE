@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import BaseModel, Field
 
 from dumbledore.agent.loop import ChatClient
-from dumbledore.llm import LLMError
+from dumbledore.llm_errors import LLMError
 from dumbledore.safety.redaction import redact_secrets
 from dumbledore.tools.base import Risk, Tool, ToolResult
 from dumbledore.tools.paths import PathAccessError, is_sensitive_path, validate_path

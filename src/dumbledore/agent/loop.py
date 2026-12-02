@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from dumbledore.agent.policy import ApprovalCallback, Decision, check_permission
 from dumbledore.env.fingerprint import render as render_fingerprint
-from dumbledore.llm import ChatMessage
+from dumbledore.llm_types import ChatMessage
 from dumbledore.store.action_log import ActionLog
 from dumbledore.tools.base import Risk, ToolRegistry, ToolResult
 
