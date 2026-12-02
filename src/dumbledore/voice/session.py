@@ -45,6 +45,8 @@ def voice_registry(
         return registry
 
     def keep(tool: Tool[Any]) -> bool:
+        if getattr(tool, "needs_terminal", False):
+            return False  # runs project code: only from the user's own terminal
         if getattr(tool, "is_plugin", False):
             return False  # third-party code is never reachable by voice by default
         return tool.risk != Risk.DESTRUCTIVE and tool.name != "run_command"

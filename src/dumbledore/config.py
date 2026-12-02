@@ -40,6 +40,7 @@ class Settings(BaseModel):
     timeout: float = Field(default=60.0, gt=0)
     screen_capture: bool = False
     plugins_dir: Path | None = None
+    test_command: str | None = None
     wake_model: Path | None = None
     wake_word: str = "hey_jarvis"
     wake_threshold: float = Field(default=0.5, gt=0, le=1)
@@ -126,6 +127,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
         "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",
+        "DUMBLEDORE_TEST_COMMAND": "test_command",
         "DUMBLEDORE_WAKE_MODEL": "wake_model",
         "DUMBLEDORE_WAKE_WORD": "wake_word",
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",

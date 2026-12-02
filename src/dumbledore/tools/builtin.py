@@ -14,6 +14,7 @@ from dumbledore.retrieval.search import search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
+from dumbledore.tools.code import ApplyPatchTool, RepoMapTool, RunTestsTool
 from dumbledore.tools.desktop import ClickTool, KeyTool, OpenAppTool, TypeTool
 from dumbledore.tools.files import MoveFileTool, WriteFileTool
 from dumbledore.tools.git import (
@@ -270,6 +271,7 @@ def register_builtin_tools(
     screen_capture: bool = False,
     vision_model: str = "qwen2.5vl:7b",
     desktop_session: ControlSession | None = None,
+    test_command: str | None = None,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -282,8 +284,11 @@ def register_builtin_tools(
     if data_dir is not None:
         registry.register(WriteFileTool(roots, data_dir))
         registry.register(MoveFileTool(roots, data_dir))
+        registry.register(ApplyPatchTool(roots, data_dir))
         registry.register(AddReminderTool(data_dir))
         registry.register(ListRemindersTool(data_dir))
+    registry.register(RepoMapTool(roots))
+    registry.register(RunTestsTool(roots, test_command))
     registry.register(GitStatusTool(roots))
     registry.register(GitDiffTool(roots))
     registry.register(GitLogTool(roots))
