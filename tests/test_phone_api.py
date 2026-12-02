@@ -40,7 +40,7 @@ class FakeTool(Tool):  # type: ignore[type-arg]
 
 
 def make_runner(mode: str = "answer", gate: asyncio.Event | None = None):
-    async def runner(question: str, approve, on_event) -> AgentResult:
+    async def runner(question: str, approve, on_event, on_plan=None) -> AgentResult:
         if mode == "answer":
             return AgentResult(ok=True, answer=f"you asked: {question}")
         if mode == "approve":

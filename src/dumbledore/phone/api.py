@@ -11,12 +11,17 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from dumbledore import __version__
+from dumbledore.automation.brief import build_brief
+from dumbledore.automation.store import AutomationStore
+from dumbledore.config import Settings
 from dumbledore.phone.jobs import Busy, JobManager
 from dumbledore.phone.pairing import Device, PairingError, PhoneState
 from dumbledore.reminders.parse import parse_when
 from dumbledore.safety.display import clean
 from dumbledore.store.commitments import CommitmentStore
+from dumbledore.store.memory import MemoryStore
 
+PROTOCOL = "1.1"
 MAX_BODY = 16_384
 MAX_QUESTION = 2_000
 REQUESTS_PER_MINUTE = 120
@@ -89,6 +94,7 @@ def build_app(
     *,
     server_name: str = "Dumbledore",
     model: str = "",
+    settings: Settings | None = None,
 ) -> Starlette:
     limiter = _Limiter(REQUESTS_PER_MINUTE)
     pair_limiter = _Limiter(PAIR_ATTEMPTS_PER_MINUTE)
@@ -142,6 +148,54 @@ def build_app(
                 "version": __version__,
                 "model": model,
                 "device": device.name,
+                "protocol": PROTOCOL,
+            }
+        )
+
+    def automation() -> AutomationStore:
+        return AutomationStore(data_dir)
+
+    def inbox_item(item: Any) -> dict[str, Any]:
+        return {
+            "id": item.id,
+            "ts": item.ts,
+            "rule": clean(item.rule),
+            "title": clean(item.title),
+            "body": clean(item.body),
+            "read": item.is_read,
+        }
+
+    async def inbox(request: Request, device: Device) -> JSONResponse:
+        unread = request.query_params.get("unread") == "1"
+        items = automation().inbox(unread_only=unread, limit=50)
+        return _json({"items": [inbox_item(i) for i in items]})
+
+    async def inbox_read(request: Request, device: Device) -> JSONResponse:
+        raw = request.path_params["item_id"]
+        if not raw.isdigit():
+            return _error("Bad item id", 400)
+        item = automation().read(int(raw))
+        return _json(inbox_item(item)) if item else _error("No such item", 404)
+
+    async def brief(request: Request, device: Device) -> JSONResponse:
+        if settings is None:
+            return _error("The daily brief is not available on this server", 404)
+        return _json({"brief": clean(await build_brief(settings))})
+
+    async def memory(request: Request, device: Device) -> JSONResponse:
+        # Read-only: saving a note stays something you do on the computer.
+        notes = MemoryStore(data_dir).list(limit=100)
+        return _json(
+            {
+                "notes": [
+                    {
+                        "id": n.id,
+                        "kind": n.kind,
+                        "text": clean(n.text),
+                        "pinned": n.pinned,
+                    }
+                    for n in notes
+                ]
             }
         )
 
@@ -254,6 +308,10 @@ def build_app(
     routes = [
         Route("/v1/pair", pair, methods=["POST"]),
         Route("/v1/status", protected(status), methods=["GET"]),
+        Route("/v1/inbox", protected(inbox), methods=["GET"]),
+        Route("/v1/inbox/{item_id}/read", protected(inbox_read), methods=["POST"]),
+        Route("/v1/brief", protected(brief), methods=["GET"]),
+        Route("/v1/memory", protected(memory), methods=["GET"]),
         Route("/v1/ask", protected(ask), methods=["POST"]),
         Route("/v1/jobs/{job_id}", protected(job_view), methods=["GET"]),
         Route("/v1/jobs/{job_id}/approval", protected(job_approval), methods=["POST"]),
