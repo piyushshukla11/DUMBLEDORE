@@ -215,6 +215,15 @@ def test_brief_includes_the_project_state(settings: Settings) -> None:
 def make(
     settings: Settings, store: AutomationStore, clock: datetime = NOW, **kw
 ) -> tuple[Automator, list[tuple[str, str]]]:
+    # Rules are created with the real clock; the tests run on a fixed one, so backdate them.
+    import sqlite3
+
+    conn = sqlite3.connect(store.db_path)
+    conn.execute(
+        "UPDATE rules SET created_at = ?", ((NOW - timedelta(days=2)).timestamp(),)
+    )
+    conn.commit()
+    conn.close()
     told: list[tuple[str, str]] = []
     automator = Automator(
         settings,
