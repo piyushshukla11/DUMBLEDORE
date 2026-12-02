@@ -75,3 +75,12 @@ def test_every_source_folder_is_a_real_package() -> None:
         if "__pycache__" not in folder.parts and not (folder / "__init__.py").exists()
     ]
     assert missing == []
+
+
+def test_the_model_catalog_is_declared_as_package_data() -> None:
+    meta = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert (
+        "catalog.json"
+        in meta["tool"]["setuptools"]["package-data"]["dumbledore.models"]
+    )
+    assert (ROOT / "src" / "dumbledore" / "models" / "catalog.json").is_file()

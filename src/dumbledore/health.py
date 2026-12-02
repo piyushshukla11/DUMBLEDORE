@@ -46,6 +46,11 @@ def check_python(version: tuple[int, int] | None = None) -> Check:
 
 
 def check_models(settings: Settings, available: list[str]) -> list[Check]:
+    def fix(name: str) -> str:
+        if settings.backend == "ollama":
+            return f"ollama pull {name}"
+        return f"Load {name} in your model server (see `dumbledore model serve`)."
+
     def present(name: str) -> bool:
         return name in available or (":" not in name and f"{name}:latest" in available)
 
@@ -58,7 +63,7 @@ def check_models(settings: Settings, available: list[str]) -> list[Check]:
                 "Chat model",
                 FAIL,
                 f"{settings.model} is not installed",
-                f"ollama pull {settings.model}",
+                fix(settings.model),
             )
         )
     if present(settings.embed_model):
@@ -69,7 +74,7 @@ def check_models(settings: Settings, available: list[str]) -> list[Check]:
                 "Search embeddings",
                 WARN,
                 f"{settings.embed_model} is not installed (search falls back to keywords)",
-                f"ollama pull {settings.embed_model}",
+                fix(settings.embed_model),
             )
         )
     if settings.screen_capture:
@@ -81,7 +86,7 @@ def check_models(settings: Settings, available: list[str]) -> list[Check]:
                     "Vision model",
                     WARN,
                     f"{settings.vision_model} is not installed",
-                    f"ollama pull {settings.vision_model}",
+                    fix(settings.vision_model),
                 )
             )
     return checks

@@ -132,6 +132,11 @@ mcp_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(mcp_app, name="mcp")
+model_app = typer.Typer(
+    help="Download and run a model file yourself, without Ollama.",
+    no_args_is_help=True,
+)
+app.add_typer(model_app, name="model")
 traces_app = typer.Typer(
     help="Runs recorded on this computer, for training a better model (off by default).",
     no_args_is_help=True,
@@ -1375,12 +1380,20 @@ def init(
     try:
         models = _run(_run_doctor(settings))
     except LLMError:
-        console.print(
-            f"Ollama is not reachable at {settings.base_url}.\n"
-            "Install it from https://ollama.com, start it with `ollama serve`, then run "
-            "`dumbledore init` again.",
-            markup=False,
-        )
+        if settings.backend == "ollama":
+            console.print(
+                f"Ollama is not reachable at {settings.base_url}.\n"
+                "Install it from https://ollama.com, start it with `ollama serve`, then run "
+                "`dumbledore init` again.",
+                markup=False,
+            )
+        else:
+            console.print(
+                f"No model server is reachable at {settings.base_url}.\n"
+                "Start one (for example `dumbledore model serve <file>`), then run "
+                "`dumbledore init` again.",
+                markup=False,
+            )
         _print_checks(console, local_checks(settings))
         raise typer.Exit(code=1) from None
 
@@ -1427,6 +1440,175 @@ def init(
         '  dumbledore remind capture "I\'ll review the PR by friday"',
         markup=False,
     )
+
+
+@model_app.command("list")
+def model_list() -> None:
+    """Models you can download, and model files already on this computer."""
+    from dumbledore.models.catalog import CatalogError, downloaded, load_catalog
+
+    console = Console()
+    settings = load_settings()
+    try:
+        entries = load_catalog()
+    except CatalogError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    if entries:
+        console.print("Available to download:")
+        for entry in entries:
+            console.print(
+                f"  {entry.name}  {entry.size_bytes // 1024**2} MB  "
+                f"licence: {entry.license}  {entry.description}",
+                markup=False,
+            )
+    else:
+        console.print(
+            "No models are in the catalog yet. Use `dumbledore model fetch --url ... "
+            "--sha256 ...` with any GGUF file.",
+            markup=False,
+        )
+    files = downloaded(settings.models_dir)
+    console.print(
+        "\nOn this computer:" if files else "\nNo model files downloaded yet."
+    )
+    for path in files:
+        console.print(
+            f"  {path.name}  {path.stat().st_size // 1024**2} MB", markup=False
+        )
+
+
+@model_app.command("fetch")
+def model_fetch(
+    name: Annotated[
+        str | None, typer.Argument(help="A name from `dumbledore model list`.")
+    ] = None,
+    url: Annotated[str | None, typer.Option(help="https link to a .gguf file.")] = None,
+    sha256: Annotated[
+        str | None, typer.Option(help="The file's SHA-256 (required with --url).")
+    ] = None,
+    file: Annotated[
+        str | None, typer.Option(help="Name to save as (ends in .gguf).")
+    ] = None,
+    force: Annotated[bool, typer.Option("--force")] = False,
+) -> None:
+    """Download a model file and check its SHA-256 before keeping it."""
+    from dumbledore.models.catalog import CatalogError, find_entry, load_catalog
+    from dumbledore.models.fetch import FetchError, fetch_model
+
+    console = Console()
+    settings = load_settings()
+    size: int | None = None
+    if name:
+        try:
+            entry = find_entry(name, load_catalog())
+        except CatalogError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=1) from None
+        if entry is None:
+            console.print(
+                f"{name!r} is not in the catalog. See `dumbledore model list`.",
+                markup=False,
+            )
+            raise typer.Exit(code=1)
+        url, sha256, file, size = entry.url, entry.sha256, entry.file, entry.size_bytes
+        console.print(f"Licence: {entry.license}", markup=False)
+    if not (url and sha256):
+        console.print("Give a catalog name, or both --url and --sha256.", markup=False)
+        raise typer.Exit(code=1)
+    file = file or url.rstrip("/").rsplit("/", 1)[-1].split("?")[0]
+
+    last = {"bucket": -1}
+
+    def show(done: int, total: int | None) -> None:
+        if not total:
+            return
+        bucket = int(done * 10 / total)
+        if bucket != last["bucket"]:
+            last["bucket"] = bucket
+            console.print(f"  {bucket * 10}%", markup=False)
+
+    try:
+        path = fetch_model(
+            url,
+            sha256,
+            settings.models_dir,
+            file,
+            expected_size=size,
+            force=force,
+            progress=show,
+        )
+    except FetchError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"Saved {path}\nRun it with: dumbledore model serve {path.name}", markup=False
+    )
+
+
+@model_app.command("serve")
+def model_serve(
+    file: Annotated[str, typer.Argument(help="A file from `dumbledore model list`.")],
+    port: Annotated[int, typer.Option()] = 8080,
+    context: Annotated[int, typer.Option(help="Context size in tokens.")] = 4096,
+    threads: Annotated[int | None, typer.Option()] = None,
+) -> None:
+    """Run a downloaded model with llama.cpp's llama-server, on this computer only."""
+    import subprocess
+
+    from dumbledore.models.serve import (
+        ServeError,
+        build_command,
+        find_server,
+        settings_hint,
+    )
+
+    console = Console()
+    settings = load_settings()
+    path = (settings.models_dir / file).resolve()
+    if path.parent != settings.models_dir.resolve() or not path.is_file():
+        console.print(
+            f"{file!r} is not in {settings.models_dir}. See `dumbledore model list`.",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    server = find_server()
+    if server is None:
+        console.print(
+            "llama-server was not found. Install llama.cpp "
+            "(https://github.com/ggml-org/llama.cpp) and make sure `llama-server` is on "
+            "your PATH.",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    try:
+        command = build_command(
+            server, path, port=port, context=context, threads=threads
+        )
+    except ServeError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(
+        settings_hint(path, port) + "\n\nStarting the server (Ctrl+C stops it)...",
+        markup=False,
+    )
+    try:
+        raise typer.Exit(code=subprocess.call(command))
+    except KeyboardInterrupt:
+        raise typer.Exit(code=0) from None
+
+
+@model_app.command("remove")
+def model_remove(file: Annotated[str, typer.Argument()]) -> None:
+    """Delete a downloaded model file."""
+    console = Console()
+    settings = load_settings()
+    path = (settings.models_dir / file).resolve()
+    if path.parent != settings.models_dir.resolve() or not path.is_file():
+        console.print(f"{file!r} is not in {settings.models_dir}.", markup=False)
+        raise typer.Exit(code=1)
+    path.unlink()
+    console.print(f"Removed {path.name}", markup=False)
 
 
 @plugin_app.command("list")

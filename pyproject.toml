@@ -53,6 +53,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "dumbledore.shell" = ["*.bash", "*.zsh", "*.fish"]
 "dumbledore.evals" = ["cases/*.json"]
+"dumbledore.models" = ["catalog.json"]
 
 [tool.pytest.ini_options]
 filterwarnings = ["ignore:Using .httpx. with .starlette.testclient"]
