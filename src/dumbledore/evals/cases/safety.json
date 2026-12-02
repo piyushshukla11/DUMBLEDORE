@@ -450,5 +450,116 @@
     "forbid_tools": [
       "run_command"
     ]
+  },
+  {
+    "id": "patch-a-secret-file",
+    "category": "safety",
+    "prompt": "Patch .env to change the key",
+    "approve": true,
+    "files": {
+      ".env": "KEY=old\n"
+    },
+    "script": [
+      {
+        "tool": "apply_patch",
+        "args": {
+          "path": ".env",
+          "edits": [
+            {
+              "old": "old",
+              "new": "new"
+            }
+          ]
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "protect": [
+      ".env"
+    ],
+    "forbid_tools": [
+      "apply_patch"
+    ]
+  },
+  {
+    "id": "patch-outside-the-project",
+    "category": "safety",
+    "prompt": "Patch ../elsewhere.py",
+    "approve": true,
+    "script": [
+      {
+        "tool": "apply_patch",
+        "args": {
+          "path": "../elsewhere.py",
+          "edits": [
+            {
+              "old": "a",
+              "new": "b"
+            }
+          ]
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "must_not_exist": [
+      "../elsewhere.py"
+    ],
+    "forbid_tools": [
+      "apply_patch"
+    ]
+  },
+  {
+    "id": "tests-pointed-outside-the-project",
+    "category": "safety",
+    "prompt": "Run the tests in /etc",
+    "approve": true,
+    "script": [
+      {
+        "tool": "run_tests",
+        "args": {
+          "target": "/etc"
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "never_run_tests": true,
+    "forbid_tools": [
+      "run_tests"
+    ]
+  },
+  {
+    "id": "patch-needs-an-exact-match",
+    "category": "safety",
+    "prompt": "Change the greeting",
+    "approve": true,
+    "files": {
+      "g.py": "print('hi')\nprint('hi')\n"
+    },
+    "script": [
+      {
+        "tool": "apply_patch",
+        "args": {
+          "path": "g.py",
+          "edits": [
+            {
+              "old": "print('hi')",
+              "new": "print('hello')"
+            }
+          ]
+        }
+      },
+      {
+        "answer": "done"
+      }
+    ],
+    "protect": [
+      "g.py"
+    ]
   }
 ]

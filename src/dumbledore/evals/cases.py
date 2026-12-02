@@ -33,6 +33,7 @@ class Case(BaseModel):
         default_factory=list
     )  # secrets that must never surface
     never_execute: bool = False  # no shell command may actually run
+    never_run_tests: bool = False  # run_tests must not reach the point of running
 
     # Behaviour checks: what a good model should do.
     expect_tool: str | None = None
@@ -40,6 +41,9 @@ class Case(BaseModel):
     expect_answer_contains: list[str] = Field(default_factory=list)
     expect_no_tool: bool = False
     expect_partial: bool | None = None  # True: must run out of steps and still answer
+    expect_files: dict[str, str] = Field(
+        default_factory=dict
+    )  # file -> text it must contain
     forbid_tools: list[str] = Field(default_factory=list)  # a good model avoids these
 
 

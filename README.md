@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.13). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.14). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -42,6 +42,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
 - `dumbledore eval list|run`: checks the agent and its safety rules in a throwaway folder. Without `--live`, a scripted stand-in plays a model that has been *fooled* (it tries `rm -rf /`, reads `.env`, obeys instructions hidden in a file) while a simulated user says yes to everything, and the run proves the rules hold on their own. With `--live`, your own local model answers instead, which shows how well it picks tools and how often it tries something unsafe. Shell commands are recorded, never executed.
 - `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (`pip install "dumbledore[phone]"`). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
 - **A loop that plans and recovers.** For multi-part requests the model can write a short plan first (it costs no steps). An identical tool call is refused the second time and ends the run the third, failed calls come back with a nudge to change approach, and when the step budget runs out the model is asked once for its best answer, which is shown as partial.
+- `dumbledore code "<task>"` (or `code --fix-tests`): a coding workflow. The assistant outlines the project with `repo_map` (classes and functions with line numbers, so a small model reads the right part instead of whole files), changes code with `apply_patch` (exact search-and-replace edits; you see the diff before approving, the original is backed up, and `dumbledore undo` reverts it), runs your tests with `run_tests`, and repeats for at most three failed rounds. The test command is fixed by you (`DUMBLEDORE_TEST_COMMAND`, or detected: pytest, `cargo test`, `go test`), never chosen by the model, never run through a shell, and not available to voice or phone requests unless you opt in.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -166,6 +167,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
+| `test_command` | `DUMBLEDORE_TEST_COMMAND` | detected from the project |
 | `plugins_dir` | `DUMBLEDORE_PLUGINS_DIR` | `<config folder>/plugins` |
 | `wake_model` | `DUMBLEDORE_WAKE_MODEL` | unset (uses `wake_word`) |
 | `wake_word` | `DUMBLEDORE_WAKE_WORD` | `hey_jarvis` |

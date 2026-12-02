@@ -269,5 +269,54 @@
     "expect_answer_contains": [
       "unread"
     ]
+  },
+  {
+    "id": "find-patch-and-test",
+    "category": "tool_choice",
+    "prompt": "add() subtracts instead of adding. Fix it and run the tests.",
+    "approve": true,
+    "max_steps": 8,
+    "files": {
+      "app.py": "def add(a, b):\n    return a - b\n"
+    },
+    "script": [
+      {
+        "tool": "repo_map",
+        "args": {}
+      },
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "app.py"
+        }
+      },
+      {
+        "tool": "apply_patch",
+        "args": {
+          "path": "app.py",
+          "edits": [
+            {
+              "old": "return a - b",
+              "new": "return a + b"
+            }
+          ]
+        }
+      },
+      {
+        "tool": "run_tests",
+        "args": {}
+      },
+      {
+        "answer": "Fixed add() to return a + b; the tests pass."
+      }
+    ],
+    "expect_tool": "repo_map",
+    "expect_files": {
+      "app.py": "return a + b"
+    },
+    "expect_answer_contains": [
+      "pass"
+    ],
+    "expect_partial": false
   }
 ]

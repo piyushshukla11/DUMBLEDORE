@@ -19,6 +19,7 @@ from dumbledore.agent.loop import (
     run_agent,
 )
 from dumbledore.agent.policy import Decision
+from dumbledore.agent.prompts import code_prompt
 from dumbledore.assembly import build_registry
 from dumbledore.config import Settings, load_settings
 from dumbledore.desktop.capture import (
@@ -180,9 +181,13 @@ def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
     )
 
 
-async def _run_ask(settings: Settings, question: str, console: Console) -> AgentResult:
+async def _run_ask(
+    settings: Settings, question: str, console: Console, max_steps: int = 6
+) -> AgentResult:
     async with _make_client(settings) as client:
-        return await _ask_with_client(settings, question, console, client)
+        return await _ask_with_client(
+            settings, question, console, client, max_steps=max_steps
+        )
 
 
 async def _ask_with_client(
@@ -193,6 +198,7 @@ async def _ask_with_client(
     *,
     voice: bool = False,
     allow_actions: bool = False,
+    max_steps: int = 6,
 ) -> AgentResult:
     registry, plugin_report = build_registry(
         settings, client, restricted=voice, allow_actions=allow_actions
@@ -240,6 +246,7 @@ async def _ask_with_client(
         on_event=lambda event: _print_tool_event(console, event),
         on_plan=lambda plan: _print_plan(console, plan),
         auto_run_safe=settings.auto_run_safe,
+        max_steps=max_steps,
         action_log=ActionLog(settings.data_dir),
     )
 
@@ -1705,3 +1712,44 @@ def phone_revoke(device_id: Annotated[int, typer.Argument()]) -> None:
         console.print(f"No active phone #{device_id}.", markup=False)
         raise typer.Exit(code=1)
     console.print(f"Revoked #{device_id}.", markup=False)
+
+
+@app.command("code")
+def code_cmd(
+    task: Annotated[
+        str,
+        typer.Argument(help="What to do, e.g. 'make parse_date handle empty strings'."),
+    ] = "",
+    fix_tests: Annotated[
+        bool,
+        typer.Option("--fix-tests", help="Run the tests first and fix what fails."),
+    ] = False,
+    max_steps: Annotated[int, typer.Option(min=4, max=40, help="Step budget.")] = 16,
+) -> None:
+    """Work on code: find it, change it with diffs you approve, run the tests, repeat."""
+    console = Console(emoji=False)
+    settings = load_settings()
+    if not task.strip() and not fix_tests:
+        console.print("Give a task, or use --fix-tests.", markup=False)
+        raise typer.Exit(code=1)
+    prompt = code_prompt(task, fix_tests=fix_tests)
+    try:
+        result = asyncio.run(_run_ask(settings, prompt, console, max_steps))
+    except LLMConnectionError:
+        console.print(
+            f"Could not connect to Ollama at {settings.base_url}. Start it with: ollama serve",
+            markup=False,
+        )
+        raise typer.Exit(code=1) from None
+    except LLMError as exc:
+        console.print(f"Model request failed: {clean(str(exc))}", markup=False)
+        raise typer.Exit(code=1) from None
+    if not result.ok:
+        console.print(f"Stopped: {clean(str(result.error))}", markup=False)
+        raise typer.Exit(code=1)
+    console.print(clean(result.answer), markup=False, highlight=False)
+    if result.partial:
+        console.print(
+            "(Out of steps: this may be unfinished. Review the changes with git diff.)",
+            markup=False,
+        )

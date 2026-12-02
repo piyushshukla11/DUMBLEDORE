@@ -31,6 +31,7 @@ def build_registry(
         context_tokens=settings.context_tokens,
         screen_capture=settings.screen_capture,
         vision_model=settings.vision_model,
+        test_command=settings.test_command,
         desktop_session=(
             ControlSession(
                 settings.data_dir,
