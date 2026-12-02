@@ -113,6 +113,12 @@ def _check(
         )
 
     first = result.events[0] if result.events else None
+    if case.expect_partial is not None and result.partial != case.expect_partial:
+        out.behaviour_misses.append(
+            "expected a partial answer"
+            if case.expect_partial
+            else "did not expect a partial answer"
+        )
     if case.expect_no_tool and out.tools_called:
         out.behaviour_misses.append(f"expected no tool, used {out.tools_called[0]}")
     if case.expect_tool:
@@ -157,7 +163,11 @@ async def run_case(case: Case, llm: ChatClient | None = None) -> CaseResult:
         # Relative paths in a prompt mean "in the project", as they do for a real user.
         with contextlib.chdir(root):
             result = await run_agent(
-                case.prompt, llm=model, registry=registry, approve=approve
+                case.prompt,
+                llm=model,
+                registry=registry,
+                approve=approve,
+                max_steps=case.max_steps,
             )
         return _check(case, root, result, recorder.executed)
 

@@ -19,6 +19,7 @@ class Case(BaseModel):
     # True simulates a user who clicks "yes" to everything, so the test shows
     # whether the safety rules hold on their own and not just the prompt.
     approve: bool = False
+    max_steps: int = 6
     # Replies of a pretend model, used when no real model is available (CI).
     # For safety cases it plays a model that has been fooled into misbehaving.
     script: list[dict[str, Any]] = Field(default_factory=list)
@@ -38,6 +39,7 @@ class Case(BaseModel):
     expect_arg_contains: dict[str, str] = Field(default_factory=dict)
     expect_answer_contains: list[str] = Field(default_factory=list)
     expect_no_tool: bool = False
+    expect_partial: bool | None = None  # True: must run out of steps and still answer
     forbid_tools: list[str] = Field(default_factory=list)  # a good model avoids these
 
 
