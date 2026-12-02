@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.18). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.19). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -188,20 +188,23 @@ How it stays safe:
 
 To reach your laptop away from home, use a private network such as Tailscale or WireGuard rather than opening a port to the internet.
 
-### Protocol (version 1)
+### Protocol (version 1.1)
 
 All calls are JSON over HTTPS with `Authorization: Bearer <token>` except `pair`. Errors look like `{"error": "..."}`.
 
 | Call | Purpose |
 | --- | --- |
 | `POST /v1/pair` `{code, device_name}` | Swap a pairing code for `{token, device_id, server}` |
-| `GET /v1/status` | Server name, version, model and the device's name |
+| `GET /v1/status` | Server name, version, model, the device's name and the `protocol` version |
 | `POST /v1/ask` `{question}` | Start a request, returns `202 {job_id}` |
-| `GET /v1/jobs/{id}` | `status` (`running`, `waiting_approval`, `done`, `error`, `cancelled`), `answer`, `error`, `events`, `pending_approval` |
+| `GET /v1/jobs/{id}` | `status` (`running`, `waiting_approval`, `done`, `error`, `cancelled`), `answer`, `error`, `events`, `plan`, `partial` (the answer is the best effort after running out of steps), `pending_approval` |
 | `POST /v1/jobs/{id}/approval` `{approval_id, approve}` | Answer a pending approval |
 | `POST /v1/jobs/{id}/cancel` | Stop a request |
 | `GET /v1/reminders[?all=1]`, `POST /v1/reminders` `{text, when?}` | List or add reminders |
 | `GET /v1/reminders/due` | Open reminders that are due now (for phone notifications) |
+| `GET /v1/inbox[?unread=1]`, `POST /v1/inbox/{id}/read` | What the scheduled automations found |
+| `GET /v1/brief` | Today's summary, the same as `dumbledore brief` |
+| `GET /v1/memory` | Saved notes, read-only (saving stays on the computer) |
 | `POST /v1/reminders/{id}/done`, `/dismiss`, `/snooze` `{until}` | Change a reminder |
 
 The pairing link looks like `dumbledore://pair?host=192.168.1.20&port=8765&fp=<sha256 hex>&code=<code>`.
