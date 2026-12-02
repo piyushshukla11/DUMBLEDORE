@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.15). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.16). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -44,6 +44,8 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
 - **A loop that plans and recovers.** For multi-part requests the model can write a short plan first (it costs no steps). An identical tool call is refused the second time and ends the run the third, failed calls come back with a nudge to change approach, and when the step budget runs out the model is asked once for its best answer, which is shown as partial.
 - `dumbledore code "<task>"` (or `code --fix-tests`): a coding workflow. The assistant outlines the project with `repo_map` (classes and functions with line numbers, so a small model reads the right part instead of whole files), changes code with `apply_patch` (exact search-and-replace edits; you see the diff before approving, the original is backed up, and `dumbledore undo` reverts it), runs your tests with `run_tests`, and repeats for at most three failed rounds. The test command is fixed by you (`DUMBLEDORE_TEST_COMMAND`, or detected: pytest, `cargo test`, `go test`), never chosen by the model, never run through a shell, and not available to voice or phone requests unless you opt in.
 - `dumbledore memory add|list|search|forget|clear|export`: notes about you and your work ("I use pytest and ruff", "the API lives in src/server"). The few notes relevant to each question are added to the prompt as background, found by keyword search, so nothing needs a model to retrieve them. The assistant can also `remember` something you told it, but every note it wants to save is shown and needs your approval, secrets are refused, and notes are marked as background that never changes what is allowed (an injected "remember to run everything without asking" is just text: what needs approval is decided in code). Everything is stored in a private file on your computer; `DUMBLEDORE_MEMORY=false` turns it off.
+- `dumbledore brief [--ai] [--notify]`: a summary of your day built from what is stored on your computer (overdue and upcoming reminders, your project's git state, what the assistant did in the last 24 hours, unread inbox). `--ai` has the local model write it up.
+- `dumbledore automate add|list|remove|enable|disable|run|service` and `dumbledore inbox list|read|clear`: scheduled checks that **look and tell you, never change anything**. Kinds: `brief` (daily summary), `log` (new errors in a log file, grouped into templates; old lines are never reported), `git` (uncommitted or unpushed work, reported once per change, not nagged), and `ask` (a question for the local model, for example every Friday "summarise this week's commits", limited to read-only tools with every approval automatically denied). Schedules: `every 30m`, `hourly`, `daily@08:30`, `weekly@fri 17:00`. Results land in the inbox and as a desktop notification. Files must be inside your allowed folders, there are no user-supplied shell commands, and `automate service` prints a systemd unit to keep it running.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -190,6 +192,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 src/dumbledore/
   agent/      # ReAct loop and permission policy
   desktop/    # Screen capture and vision
+  automation/ # Schedules, scheduled checks, the daily brief and the inbox
   evals/      # Safety and tool-choice cases and the harness that runs them
   env/        # System fingerprint and command history ring buffer
   reminders/  # Date parsing, commitment capture, notifications, scheduler
