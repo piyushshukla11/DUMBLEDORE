@@ -140,7 +140,21 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 ## Requirements
 
 - Python 3.11+
-- [Ollama](https://ollama.com) running locally (default `http://localhost:11434/v1`)
+- A language model running **on your own computer**, reached through an OpenAI-style endpoint. Pick one:
+  - [Ollama](https://ollama.com) (the default, `http://localhost:11434/v1`). `dumbledore init` checks it and downloads the models for you.
+  - Any other local server that speaks the same API, such as llama.cpp's `llama-server`, LM Studio or vLLM. Set `backend = "openai"`, `base_url` and `model` (see Configuration). You load the model yourself.
+  - A GGUF model file you download with `dumbledore model fetch` and run with `dumbledore model serve` (needs [llama.cpp](https://github.com/ggml-org/llama.cpp) installed, no Ollama).
+- Roughly 3 GB of free RAM for a 1.5B model, 4 GB for 3B, 8 GB or more for 7B (4-bit). Smaller models are faster on laptops without a GPU.
+
+**What works without any model:** reminders, file search (keyword mode), git helpers that only read, log analysis rules, `traces`, `eval run`, and the phone link plumbing. Anything that has to *think* (`ask`, `code`, summaries, the daily brief) needs a model.
+
+### Running a model file without Ollama
+
+    dumbledore model list                      # catalog and files you already have
+    dumbledore model fetch --url https://.../model.gguf --sha256 <64 hex chars>
+    dumbledore model serve model.gguf          # runs llama-server on 127.0.0.1 only
+
+The download is https only, capped in size, and **deleted unless its SHA-256 matches** the one you gave. The server listens on `127.0.0.1`, so nothing outside your computer can reach it. `serve` prints the three settings to use.
 
 ## Install for development
 
@@ -277,6 +291,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `model` | `DUMBLEDORE_MODEL` | `qwen2.5:7b` |
 | `embed_model` | `DUMBLEDORE_EMBED_MODEL` | `nomic-embed-text` |
 | `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
+| `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
 | `data_dir` | `DUMBLEDORE_DATA_DIR` | `~/.local/share/dumbledore` |
 | `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |
 | `allowed_roots` | `DUMBLEDORE_ALLOWED_ROOTS` | `[cwd]` (empty if `~` or `/`) |

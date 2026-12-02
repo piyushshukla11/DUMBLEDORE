@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -33,6 +33,7 @@ class Settings(BaseModel):
     model: str = DEFAULT_MODEL
     embed_model: str = DEFAULT_EMBED_MODEL
     base_url: str = DEFAULT_BASE_URL
+    backend: Literal["ollama", "openai"] = "ollama"
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -66,6 +67,10 @@ class Settings(BaseModel):
     @classmethod
     def _expand_plugins(cls, value: str | Path | None) -> Path | None:
         return Path(value).expanduser() if value else None
+
+    @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models"
 
     @property
     def plugin_folder(self) -> Path:
@@ -121,6 +126,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_MODEL": "model",
         "DUMBLEDORE_EMBED_MODEL": "embed_model",
         "DUMBLEDORE_BASE_URL": "base_url",
+        "DUMBLEDORE_BACKEND": "backend",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
