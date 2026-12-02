@@ -44,3 +44,22 @@ def test_no_license_classifier_with_spdx_license() -> None:
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert meta["project"]["license"] == "Apache-2.0"
     assert not any(c.startswith("License ::") for c in meta["project"]["classifiers"])
+
+
+def test_the_dev_extra_installs_everything_the_optional_tests_need() -> None:
+    """Tests that skip when a package is missing would pass silently in CI."""
+    meta = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    extras = meta["project"]["optional-dependencies"]
+    dev = " ".join(extras["dev"])
+    for needed in ("numpy", "starlette", "uvicorn", "cryptography", "segno"):
+        assert needed in dev, f"{needed} is missing from the dev extra"
+    phone = " ".join(extras["phone"])
+    for needed in ("starlette", "uvicorn", "cryptography", "segno"):
+        assert needed in phone
+
+
+def test_optional_test_dependencies_are_importable() -> None:
+    import importlib
+
+    for name in ("numpy", "starlette", "uvicorn", "cryptography", "segno"):
+        importlib.import_module(name)
