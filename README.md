@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.17). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.18). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -134,6 +134,7 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 - `dumbledore brief [--ai] [--notify]`: a summary of your day built from what is stored on your computer (overdue and upcoming reminders, your project's git state, what the assistant did in the last 24 hours, unread inbox). `--ai` has the local model write it up.
 - `dumbledore automate add|list|remove|enable|disable|run|service` and `dumbledore inbox list|read|clear`: scheduled checks that **look and tell you, never change anything**. Kinds: `brief` (daily summary), `log` (new errors in a log file, grouped into templates; old lines are never reported), `git` (uncommitted or unpushed work, reported once per change, not nagged), and `ask` (a question for the local model, for example every Friday "summarise this week's commits", limited to read-only tools with every approval automatically denied). Schedules: `every 30m`, `hourly`, `daily@08:30`, `weekly@fri 17:00`. Results land in the inbox and as a desktop notification. Files must be inside your allowed folders, there are no user-supplied shell commands, and `automate service` prints a systemd unit to keep it running.
 - `dumbledore mcp add|list|tools|refresh|remove`: use tools from [MCP](https://modelcontextprotocol.io) servers (for example a filesystem, database or issue-tracker server). `dumbledore mcp add files -- some-server --flag` shows the program, its SHA-256 and the environment it will get, asks before running it once to read its tool list, and pins it. Tools appear as `mcp_<server>__<tool>`. See "MCP servers" below for the trust model.
+- `dumbledore traces status|list|show|rate|export|clear`: opt-in recording of your own runs (`DUMBLEDORE_TRACES=true`) so a small local model can be fine-tuned on how *you* use the assistant. Recordings stay on your computer; secrets, your home folder and your user name are removed as they are stored, and `traces show` prints exactly what would be exported. `traces export` keeps only finished runs where nothing was refused or failed (or runs you rated `good`; runs rated `bad` never leave), checks that every assistant turn parses as a real agent step, and writes `.train.jsonl` and `.valid.jsonl` chat files. `--gold` adds a small built-in set of known-correct examples.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
@@ -204,6 +205,18 @@ All calls are JSON over HTTPS with `Authorization: Bearer <token>` except `pair`
 | `POST /v1/reminders/{id}/done`, `/dismiss`, `/snooze` `{until}` | Change a reminder |
 
 The pairing link looks like `dumbledore://pair?host=192.168.1.20&port=8765&fp=<sha256 hex>&code=<code>`.
+
+## Training a better model
+
+A 7B model that follows the tool-calling format a little more reliably is worth more than most new features. The loop:
+
+1. Turn recording on for a few weeks: `DUMBLEDORE_TRACES=true`. Rate runs with `dumbledore traces rate <id> good|bad`.
+2. `dumbledore traces export data.jsonl --gold` writes `data.train.jsonl` and `data.valid.jsonl`.
+3. Check the data without a GPU: `python training/finetune.py --train data.train.jsonl --valid data.valid.jsonl --dry-run`. It tells you honestly if there is too little data (the built-in examples alone are only 13).
+4. Train on a machine with a GPU (a free Colab one is enough for a 7B model in 4-bit): `pip install -r training/requirements.txt`, then run the script without `--dry-run`.
+5. Convert the result for Ollama (merge the adapter, convert with llama.cpp, `ollama create`) and **measure it** against the original: `dumbledore eval run --live --model dumbledore-tuned`. The model only counts if the tool-choice score goes up and the safety rules still hold.
+
+The data checking and the export are tested; the training step follows the standard TRL + PEFT recipe but has not been run end to end by the author, and these libraries change quickly, so expect to adjust a flag.
 
 ## MCP servers
 
@@ -291,6 +304,7 @@ src/dumbledore/
   agent/      # ReAct loop and permission policy
   desktop/    # Screen capture and vision
   automation/ # Schedules, scheduled checks, the daily brief and the inbox
+  traces/     # Opt-in run recording and training-data export
   mcp/        # MCP client, pinned servers and sanitised tool definitions
   evals/      # Safety and tool-choice cases and the harness that runs them
   env/        # System fingerprint and command history ring buffer
