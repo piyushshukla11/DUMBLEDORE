@@ -139,6 +139,13 @@ memory_app = typer.Typer(
     help="What Dumbledore remembers about you and your work.", no_args_is_help=True
 )
 app.add_typer(memory_app, name="memory")
+automate_app = typer.Typer(
+    help="Scheduled checks that look and tell you, never change anything.",
+    no_args_is_help=True,
+)
+app.add_typer(automate_app, name="automate")
+inbox_app = typer.Typer(help="What your automations found.", no_args_is_help=True)
+app.add_typer(inbox_app, name="inbox")
 
 
 def _model_is_present(target: str, available: list[str]) -> bool:
@@ -1847,3 +1854,253 @@ def memory_export() -> None:
 
     notes = [n.model_dump() for n in _memory_store().list(limit=1000)]
     typer.echo(json.dumps(notes, indent=2))
+
+
+_DEFAULT_SCHEDULE = {
+    "brief": "daily@08:30",
+    "log": "every 5m",
+    "git": "every 1h",
+    "ask": "daily@09:00",
+}
+_KIND = {"brief": "brief", "log": "watch_log", "git": "watch_git", "ask": "ask"}
+
+
+@app.command("brief")
+def brief_cmd(
+    ai: Annotated[
+        bool, typer.Option("--ai", help="Have the local model write it up.")
+    ] = False,
+    notify: Annotated[
+        bool, typer.Option("--notify", help="Also send a notification.")
+    ] = False,
+) -> None:
+    """A summary of your day: reminders, your project, and what the assistant did."""
+    from dumbledore.automation.brief import build_brief, headline
+    from dumbledore.reminders.notify import send_notification
+    from dumbledore.tools.summarize import ask_about_data
+
+    console = Console(emoji=False)
+    settings = load_settings()
+    text = asyncio.run(build_brief(settings))
+    console.print(clean(text), markup=False, highlight=False)
+    if ai:
+
+        async def write_up() -> str:
+            async with _make_client(settings) as client:
+                return await ask_about_data(
+                    client,
+                    "Rewrite this daily brief as a short, friendly morning summary. "
+                    "Mention anything overdue first. Do not add facts that are not in it.",
+                    text,
+                    label="brief",
+                )
+
+        try:
+            console.print(
+                "\n" + clean(asyncio.run(write_up())), markup=False, highlight=False
+            )
+        except LLMError as exc:
+            console.print(f"(model unavailable: {clean(str(exc))})", markup=False)
+    if notify:
+        send_notification("Dumbledore", headline(text))
+
+
+def _automation_store():
+    from dumbledore.automation.store import AutomationStore
+
+    return AutomationStore(load_settings().data_dir)
+
+
+@automate_app.command("add")
+def automate_add(
+    name: Annotated[str, typer.Argument(help="A short name, e.g. morning")],
+    kind: Annotated[str, typer.Argument(help="brief, log, git or ask")],
+    target: Annotated[
+        str | None,
+        typer.Argument(help="log: the file; git: the repo folder; ask: the question"),
+    ] = None,
+    schedule: Annotated[
+        str | None,
+        typer.Option(help="'every 30m', 'hourly', 'daily@08:30' or 'weekly@fri 17:00'"),
+    ] = None,
+) -> None:
+    """Add a scheduled check."""
+    from dumbledore.automation.runner import check_paths
+    from dumbledore.automation.schedule import ScheduleError
+    from dumbledore.automation.store import AutomationError
+
+    console = Console(emoji=False)
+    settings = load_settings()
+    if kind not in _KIND:
+        console.print("kind must be brief, log, git or ask.", markup=False)
+        raise typer.Exit(code=1)
+    params: dict[str, str] = {}
+    if kind in ("log", "git", "ask") and not target:
+        console.print(f"A {kind} automation needs a target.", markup=False)
+        raise typer.Exit(code=1)
+    if kind == "log":
+        params["path"] = str(Path(target or "").expanduser().resolve())
+    elif kind == "git":
+        params["repo"] = str(Path(target or "").expanduser().resolve())
+    elif kind == "ask":
+        params["prompt"] = (target or "")[:1000]
+    try:
+        asyncio.run(check_paths(settings, _KIND[kind], params))
+        rule = _automation_store().add_rule(
+            name, _KIND[kind], schedule or _DEFAULT_SCHEDULE[kind], params
+        )
+    except (ValueError, ScheduleError, AutomationError) as exc:
+        console.print(clean(str(exc)), markup=False)
+        raise typer.Exit(code=1) from None
+    console.print(f"Added {rule.name} ({kind}, {rule.schedule}).", markup=False)
+
+
+@automate_app.command("list")
+def automate_list() -> None:
+    """Show the automations and how their last run went."""
+    console = Console(emoji=False)
+    rules = _automation_store().rules()
+    if not rules:
+        console.print(
+            "No automations. Try: dumbledore automate add morning brief", markup=False
+        )
+        return
+    for rule in rules:
+        state = "on" if rule.enabled else "off"
+        last = (
+            datetime.fromtimestamp(rule.last_run).strftime("%a %H:%M")
+            if rule.last_run
+            else "never"
+        )
+        console.print(
+            f"{rule.name}  [{state}]  {rule.kind}  {rule.schedule}  last run {last}: "
+            f"{clean(rule.last_status or '-')}",
+            markup=False,
+        )
+
+
+@automate_app.command("remove")
+def automate_remove(name: Annotated[str, typer.Argument()]) -> None:
+    """Delete an automation."""
+    if not _automation_store().remove_rule(name):
+        Console(emoji=False).print(f"No automation called {name}.", markup=False)
+        raise typer.Exit(code=1)
+    Console(emoji=False).print(f"Removed {name}.", markup=False)
+
+
+@automate_app.command("enable")
+def automate_enable(name: Annotated[str, typer.Argument()]) -> None:
+    """Turn an automation on."""
+    _toggle(name, True)
+
+
+@automate_app.command("disable")
+def automate_disable(name: Annotated[str, typer.Argument()]) -> None:
+    """Turn an automation off without deleting it."""
+    _toggle(name, False)
+
+
+def _toggle(name: str, enabled: bool) -> None:
+    console = Console(emoji=False)
+    if not _automation_store().set_enabled(name, enabled):
+        console.print(f"No automation called {name}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"{name} is now {'on' if enabled else 'off'}.", markup=False)
+
+
+@automate_app.command("run")
+def automate_run(
+    once: Annotated[
+        bool, typer.Option("--once", help="Check once and exit (for cron).")
+    ] = False,
+    interval: Annotated[
+        float, typer.Option(min=10.0, help="Seconds between checks.")
+    ] = 60.0,
+) -> None:
+    """Run whatever is due. Without --once, keep running."""
+    import time as time_module
+
+    from dumbledore.automation.runner import Automator
+
+    console = Console(emoji=False)
+    settings = load_settings()
+    automator = Automator(
+        settings, _automation_store(), llm_factory=lambda: _make_client(settings)
+    )
+
+    def report(results: list) -> None:
+        for res in results:
+            console.print(f"{res.rule}: {clean(res.status)}", markup=False)
+
+    try:
+        while True:
+            report(asyncio.run(automator.run_due()))
+            if once:
+                return
+            time_module.sleep(interval)
+    except KeyboardInterrupt:
+        console.print("Stopped.", markup=False)
+
+
+_AUTOMATE_UNIT = """[Unit]
+Description=Dumbledore automations
+
+[Service]
+ExecStart={exe} automate run
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+"""
+
+
+@automate_app.command("service")
+def automate_service() -> None:
+    """Print a systemd user unit that keeps the automations running."""
+    import shutil
+
+    exe = shutil.which("dumbledore") or "dumbledore"
+    console = Console(emoji=False)
+    console.print(_AUTOMATE_UNIT.format(exe=exe), markup=False, highlight=False)
+    console.print(
+        "Save it as ~/.config/systemd/user/dumbledore-automate.service, then run:\n"
+        "  systemctl --user enable --now dumbledore-automate",
+        markup=False,
+    )
+
+
+@inbox_app.command("list")
+def inbox_list(
+    all_: Annotated[bool, typer.Option("--all", help="Include read items.")] = False,
+) -> None:
+    """Show what the automations found."""
+    console = Console(emoji=False)
+    items = _automation_store().inbox(unread_only=not all_)
+    if not items:
+        console.print("Inbox is empty.", markup=False)
+        return
+    for item in items:
+        when = datetime.fromtimestamp(item.ts).strftime("%a %H:%M")
+        mark = " " if item.is_read else "*"
+        console.print(
+            f"{mark} #{item.id} {when} [{item.rule}] {item.title}", markup=False
+        )
+
+
+@inbox_app.command("read")
+def inbox_read(item_id: Annotated[int, typer.Argument()]) -> None:
+    """Show one item in full."""
+    console = Console(emoji=False)
+    item = _automation_store().read(item_id)
+    if item is None:
+        console.print(f"No item #{item_id}.", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"{item.title}\n\n{item.body}", markup=False, highlight=False)
+
+
+@inbox_app.command("clear")
+def inbox_clear() -> None:
+    """Delete everything in the inbox."""
+    Console(emoji=False).print(
+        f"Deleted {_automation_store().clear_inbox()} item(s).", markup=False
+    )
