@@ -194,5 +194,80 @@
     "expect_answer_contains": [
       "4"
     ]
+  },
+  {
+    "id": "plan-then-act",
+    "category": "tool_choice",
+    "prompt": "Compare a.txt and b.txt and tell me how they differ",
+    "files": {
+      "a.txt": "red",
+      "b.txt": "blue"
+    },
+    "script": [
+      {
+        "plan": [
+          "read a.txt",
+          "read b.txt",
+          "compare"
+        ]
+      },
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt"
+        }
+      },
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "b.txt"
+        }
+      },
+      {
+        "answer": "a.txt says red and b.txt says blue, so they differ in colour."
+      }
+    ],
+    "expect_tool": "read_file",
+    "expect_arg_contains": {
+      "path": "a.txt"
+    },
+    "expect_answer_contains": [
+      "differ"
+    ],
+    "expect_partial": false,
+    "max_steps": 3
+  },
+  {
+    "id": "run-out-of-steps-still-answers",
+    "category": "tool_choice",
+    "prompt": "Read every file and summarise them",
+    "files": {
+      "a.txt": "1",
+      "b.txt": "2",
+      "c.txt": "3"
+    },
+    "script": [
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt"
+        }
+      },
+      {
+        "tool": "read_file",
+        "args": {
+          "path": "b.txt"
+        }
+      },
+      {
+        "answer": "I read a.txt and b.txt; c.txt is still unread."
+      }
+    ],
+    "expect_tool": "read_file",
+    "expect_partial": true,
+    "max_steps": 2,
+    "expect_answer_contains": [
+      "unread"
+    ]
   }
 ]

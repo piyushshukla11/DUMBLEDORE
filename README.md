@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.12). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development (v0.13). Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -41,6 +41,7 @@ Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-w
 - `dumbledore plugin new|list|show|enable|disable`: add your own tools as single Python files in `~/.config/dumbledore/plugins/`. Nothing loads until you enable it by name; enabling shows the file's SHA-256 and pins it, so any later edit switches the plugin off until you review and enable it again. Plugin tools appear as `<plugin>__<tool>`, go through the same approvals, action log and redaction as built-in tools, and always ask first (a plugin cannot mark itself safe; `--auto-read` lets its declared read-only tools run without asking). Voice requests never reach plugin tools unless you pass `--allow-actions`.
 - `dumbledore eval list|run`: checks the agent and its safety rules in a throwaway folder. Without `--live`, a scripted stand-in plays a model that has been *fooled* (it tries `rm -rf /`, reads `.env`, obeys instructions hidden in a file) while a simulated user says yes to everything, and the run proves the rules hold on their own. With `--live`, your own local model answers instead, which shows how well it picks tools and how often it tries something unsafe. Shell commands are recorded, never executed.
 - `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (`pip install "dumbledore[phone]"`). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
+- **A loop that plans and recovers.** For multi-part requests the model can write a short plan first (it costs no steps). An identical tool call is refused the second time and ends the run the third, failed calls come back with a nudge to change approach, and when the step budget runs out the model is asked once for its best answer, which is shown as partial.
 - Deterministic safety engine: classifies shell commands as `safe`, `ask`, or `block`, enforces allowed folder boundaries, and frames tool output as untrusted data.
 
 ## Requirements
