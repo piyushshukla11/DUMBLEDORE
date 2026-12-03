@@ -7,8 +7,10 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from dumbledore.agent.grammar import build_step_schema
 from dumbledore.agent.policy import ApprovalCallback, Decision, check_permission
 from dumbledore.env.fingerprint import render as render_fingerprint
+from dumbledore.llm_errors import LLMResponseError
 from dumbledore.llm_types import ChatMessage
 from dumbledore.store.action_log import ActionLog
 from dumbledore.tools.base import Risk, ToolRegistry, ToolResult
@@ -214,21 +216,19 @@ async def _first_reply(
     llm: ChatClient,
     messages: list[ChatMessage],
     on_token: TokenCallback | None,
-    can_escalate: bool = False,
+    schema: dict[str, Any],
 ) -> tuple[str, bool]:
     """The model's reply, and whether its answer text was fully shown while arriving."""
     stream = getattr(llm, "chat_stream", None)
     if on_token is None or stream is None:
-        raw = await llm.chat(
-            messages, response_schema=_schema(can_escalate), schema_name="AgentStep"
-        )
+        raw = await llm.chat(messages, response_schema=schema, schema_name="AgentStep")
         return raw, False
     from dumbledore.agent.stream import AnswerStreamer
 
     shower = AnswerStreamer()
     pieces: list[str] = []
     async for piece in stream(
-        messages, response_schema=_schema(can_escalate), schema_name="AgentStep"
+        messages, response_schema=schema, schema_name="AgentStep"
     ):
         pieces.append(piece)
         text = shower.feed(piece)
@@ -241,9 +241,9 @@ async def _request_step(
     llm: ChatClient,
     messages: list[ChatMessage],
     on_token: TokenCallback | None = None,
-    can_escalate: bool = False,
+    schema: dict[str, Any] = STEP_JSON_SCHEMA,
 ) -> tuple[AgentStep | None, str, str | None, bool]:
-    raw, shown = await _first_reply(llm, messages, on_token, can_escalate)
+    raw, shown = await _first_reply(llm, messages, on_token, schema)
     try:
         return STEP_ADAPTER.validate_json(raw), raw, None, shown
     except ValidationError as first_err:
@@ -261,7 +261,7 @@ async def _request_step(
 
     retry_raw = await llm.chat(
         messages,
-        response_schema=_schema(can_escalate),
+        response_schema=schema,
         schema_name="AgentStep",
     )
     try:
@@ -286,6 +286,7 @@ async def _run_agent(
     on_token: TokenCallback | None = None,
     can_escalate: bool = False,
     handoff: str | None = None,
+    constrain: bool = False,
     max_steps: int = 6,
     memory: str | None = None,
     auto_run_safe: bool = False,
@@ -310,6 +311,12 @@ async def _run_agent(
         ]
     )
     events: list[ToolCallEvent] = []
+    # With `constrain`, the server may only write steps for real tools with valid arguments.
+    schema = (
+        build_step_schema(registry, can_escalate)
+        if constrain
+        else _schema(can_escalate)
+    )
 
     def log_action(
         tool_name: str,
@@ -342,9 +349,18 @@ async def _run_agent(
     step_num = 0
     while step_num < max_steps:
         step_num += 1
-        step, raw, parse_error, shown = await _request_step(
-            llm, messages, on_token, can_escalate
-        )
+        try:
+            step, raw, parse_error, shown = await _request_step(
+                llm, messages, on_token, schema
+            )
+        except LLMResponseError as exc:
+            if not constrain or exc.status_code != 400:
+                raise
+            # The server could not use the strict schema: carry on with the plain one.
+            constrain = False
+            schema = _schema(can_escalate)
+            step_num -= 1
+            continue
         if step is None and can_escalate:
             return AgentResult(
                 ok=False,

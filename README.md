@@ -149,6 +149,12 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 
 **What works without any model:** reminders, file search (keyword mode), git helpers that only read, log analysis rules, `traces`, `eval run`, and the phone link plumbing. Anything that has to *think* (`ask`, `code`, summaries, the daily brief) needs a model.
 
+### Constrained output
+
+With `constrain_tools` on (the default), Dumbledore sends the model server a JSON schema that lists every real tool with its own argument shape, so a step can only name a tool that exists with arguments that fit it. If a server cannot use the schema it falls back to the plain one automatically. The result is still validated in code, so this helps the model; it is not what enforces safety.
+
+Measured on untuned Qwen2.5 at temperature 0 (4-bit, laptop CPU), on and off: 0.5B 2/13 and 2/13 on tool choice, 1.5B 4/13 and 5/13, and no clear change on the hand-off cases. So it guarantees well-formed steps and does not by itself make a small model choose better. Latency was about the same.
+
 ### Two models: fast first, stronger when needed
 
 Set `fast_model` to a small, quick model and keep `model` as the stronger one. The small model answers first. If it says the task is too hard, gives invalid replies, repeats itself or has not finished in 4 steps, the task goes to the stronger model with a short note of what was already done (changes already made are marked so they are not repeated). `dumbledore code` goes straight to the stronger model. You see a line like `Handing over to <model>: <reason>`. Every approval and safety rule is the same on both tiers.
@@ -303,6 +309,9 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
 | `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
 | `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
+| `constrain_tools` | `DUMBLEDORE_CONSTRAIN_TOOLS` | `true` (the server may only write steps for real tools with valid arguments) |
+| `temperature` | `DUMBLEDORE_TEMPERATURE` | `0.2` (low keeps tool calls steady) |
+| `max_reply_tokens` | `DUMBLEDORE_MAX_REPLY_TOKENS` | `2048` |
 | `fast_base_url` | `DUMBLEDORE_FAST_BASE_URL` | same server as `base_url` |
 | `data_dir` | `DUMBLEDORE_DATA_DIR` | `~/.local/share/dumbledore` |
 | `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |

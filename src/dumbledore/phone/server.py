@@ -53,7 +53,11 @@ def pairing_link(address: str, port: int, fingerprint: str, code: str) -> str:
 def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
     async def runner(question: str, approve: Approve, on_event, on_plan) -> AgentResult:
         async with LLMClient(
-            base_url=settings.base_url, model=settings.model, timeout=settings.timeout
+            base_url=settings.base_url,
+            model=settings.model,
+            timeout=settings.timeout,
+            temperature=settings.temperature,
+            max_tokens=settings.max_reply_tokens,
         ) as client:
             registry, _ = build_registry(
                 settings, client, restricted=True, allow_actions=allow_actions
@@ -68,6 +72,7 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
                 auto_run_safe=False,  # a phone request never skips a question
                 memory=memory_context(settings, question),
                 action_log=ActionLog(settings.data_dir),
+                constrain=settings.constrain_tools,
             )
 
     return runner

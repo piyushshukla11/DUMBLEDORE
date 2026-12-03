@@ -90,10 +90,16 @@ class LLMClient:
         model: str,
         *,
         timeout: float = 60.0,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        # Defaults for every request. A low temperature keeps tool calls steady, and a reply
+        # cap stops a model that never closes a string from running until the timeout.
+        self.temperature = temperature
+        self.max_tokens = max_tokens
         self.model = model
         self.timeout = timeout
         self._transport = transport
@@ -230,8 +236,12 @@ class LLMClient:
             "messages": serialized_messages,
             "stream": False,
         }
+        if temperature is None:
+            temperature = self.temperature
         if temperature is not None:
             payload["temperature"] = temperature
+        if self.max_tokens:
+            payload["max_tokens"] = self.max_tokens
         if response_schema is not None:
             payload["response_format"] = _build_response_format(
                 response_schema, schema_name
@@ -258,8 +268,12 @@ class LLMClient:
             ],
             "stream": True,
         }
+        if temperature is None:
+            temperature = self.temperature
         if temperature is not None:
             payload["temperature"] = temperature
+        if self.max_tokens:
+            payload["max_tokens"] = self.max_tokens
         if response_schema is not None:
             payload["response_format"] = _build_response_format(
                 response_schema, schema_name
