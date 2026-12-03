@@ -334,7 +334,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `config_file` | `DUMBLEDORE_CONFIG_FILE` | `~/.config/dumbledore/config.toml` |
 | `allowed_roots` | `DUMBLEDORE_ALLOWED_ROOTS` | `[cwd]` (empty if `~` or `/`) |
 | `auto_run_safe` | `DUMBLEDORE_AUTO_RUN_SAFE` | `false` |
-| `timeout` | `DUMBLEDORE_TIMEOUT` | `60.0` |
+| `timeout` | `DUMBLEDORE_TIMEOUT` | `300.0` (seconds; a model on a CPU can take minutes to start replying) |
 | `context_tokens` | `DUMBLEDORE_CONTEXT_TOKENS` | `6000` |
 | `screen_capture` | `DUMBLEDORE_SCREEN_CAPTURE` | `false` |
 | `test_command` | `DUMBLEDORE_TEST_COMMAND` | detected from the project |
