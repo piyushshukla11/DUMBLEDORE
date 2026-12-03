@@ -394,9 +394,8 @@ def test_ask_automation_is_read_only_and_cannot_approve_anything(
     result = run(automator.run_due())[0]
     assert result.status == "ok" and "write a file" in store.inbox()[0].body
     assert not (root / "made.txt").exists()
-    names = {
-        t["name"] for t in json.loads(seen_tools[0].split("Available tools:\n", 1)[1])
-    }
+    tools_text = seen_tools[0].split("Available tools:\n", 1)[1]
+    names = {t["name"] for t in json.loads(tools_text.split("\n\nSystem facts:", 1)[0])}
     assert "read_file" in names
     assert not names & {
         "write_file",

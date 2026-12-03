@@ -60,3 +60,28 @@ def test_llama_server_lists_the_model_by_file_path() -> None:
 def test_the_serve_hint_sets_a_context_that_fits_the_server() -> None:
     hint = settings_hint(Path("/m/x.gguf"), 8081, 8192)
     assert "DUMBLEDORE_CONTEXT_TOKENS=6692" in hint
+
+
+def test_the_start_of_the_prompt_is_the_same_whatever_the_question_or_notes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # A local server reuses its work on the shared start of consecutive prompts. The tool
+    # list is most of the prompt, so it must come before anything that varies.
+    registry, _ = build_registry(Settings(data_dir=tmp_path), None)
+    a = build_system_prompt(registry, "- likes tabs")
+    b = build_system_prompt(registry, "- deploys on friday\n- uses ruff")
+    c = build_system_prompt(registry, None)
+    shared = a.index("System facts:")
+    assert a[:shared] == b[:shared] == c[:shared]
+    assert a.index("Available tools:") < shared
+    assert len(a[:shared]) > 0.8 * len(c)
+
+
+def test_the_machine_facts_and_notes_come_after_the_tools(tmp_path: Path) -> None:
+    registry, _ = build_registry(Settings(data_dir=tmp_path), None)
+    text = build_system_prompt(registry, "- a note", can_escalate=True)
+    order = [
+        text.index(m) for m in ("Available tools:", "System facts:", "<saved_notes>")
+    ]
+    assert order == sorted(order)
+    assert '"escalate"' in text[: text.index("Available tools:")]
