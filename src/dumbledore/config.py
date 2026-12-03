@@ -67,6 +67,12 @@ class Settings(BaseModel):
     constrain_tools: bool = True
     # Answer plain requests ("git status", "ls", "read x.py") without asking the model.
     fast_paths: bool = True
+    # Websites the assistant can open by name (added to the built-in ones) and extra domains
+    # that open without asking. Anything else asks first.
+    site_shortcuts: dict[str, str] = Field(default_factory=dict)
+    trusted_sites: list[str] = Field(default_factory=list)
+    # Short sounds when it hears you and when something fails (voice only).
+    voice_sounds: bool = True
     # Sampling temperature for the agent (low = steady tool calls) and the most tokens one
     # reply may use. None for the temperature means the server's own default.
     temperature: float | None = Field(default=0.2, ge=0, le=2)
@@ -160,6 +166,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
         "DUMBLEDORE_CONSTRAIN_TOOLS": "constrain_tools",
         "DUMBLEDORE_FAST_PATHS": "fast_paths",
+        "DUMBLEDORE_VOICE_SOUNDS": "voice_sounds",
         "DUMBLEDORE_TEMPERATURE": "temperature",
         "DUMBLEDORE_MAX_REPLY_TOKENS": "max_reply_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",

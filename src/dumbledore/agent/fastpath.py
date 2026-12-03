@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from dumbledore.tools.web import DEFAULT_SITES, SEARCH_URLS
 
 MAX_REQUEST_CHARS = 140
 # A path-like word: letters, digits and . _ / ~ -, no spaces, never starting with "-".
@@ -104,6 +106,11 @@ def _read(m):
     # model, which can look for the right file.
     if "." not in path and "/" not in path:
         return None
+    # "open github.com" is a website, not a file: leave it to the model (and the trust rules).
+    if "/" not in path and path.lower().endswith(
+        (".com", ".org", ".net", ".io", ".dev")
+    ):
+        return None
     return FastPath("read_file", {"path": path})
 
 
@@ -120,12 +127,44 @@ def _reminder(request: str) -> FastPath | None:
     )
 
 
-def match_fast_path(request: str) -> FastPath | None:
-    """The one tool call that answers this request, or None to ask the model."""
+def _site_request(text: str, names: Collection[str]) -> FastPath | None:
+    """ "open youtube", "search youtube for lofi", "play lofi on youtube". Only for site names
+    the user has set up; a link or an unknown name is left to the model (and will ask)."""
+    if not names:
+        return None
+    site = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    opened = re.fullmatch(
+        rf"(?:open|launch|go to|take me to|show me)(?: the)? (?P<s>{site})(?: website| site| page)?",
+        text,
+    )
+    if opened:
+        return FastPath("open_site", {"site": opened.group("s")})
+    for pattern in (
+        rf"(?:search|look up|find)(?: for)? (?P<q>.{{1,100}}?) (?:on|in) (?P<s>{site})",
+        rf"search (?P<s>{site}) for (?P<q>.{{1,100}})",
+        r"play (?P<q>.{1,100}?) on (?P<s>youtube)",
+    ):
+        found = re.fullmatch(pattern, text)
+        if found and found.group("s") in SEARCH_URLS:
+            return FastPath(
+                "open_site", {"site": found.group("s"), "search": found.group("q")}
+            )
+    return None
+
+
+def match_fast_path(
+    request: str, sites: Collection[str] | None = None
+) -> FastPath | None:
+    """The one tool call that answers this request, or None to ask the model.
+
+    `sites` are the website names the user can open by voice (default: the built-in ones)."""
     request = request.strip()
     if not request or len(request) > MAX_REQUEST_CHARS or "\n" in request:
         return None
     text = _norm(request)
+    found_site = _site_request(text, set(DEFAULT_SITES) if sites is None else sites)
+    if found_site is not None:
+        return found_site
     # Staged diff must be tried before the general diff.
     ordered = sorted(_RULES, key=lambda rule: rule[1] is not _diff_staged)
     for pattern, build in ordered:
