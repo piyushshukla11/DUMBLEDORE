@@ -61,6 +61,12 @@ class Settings(BaseModel):
     desktop_countdown: float = Field(default=3.0, ge=0, le=30)
     vision_model: str = DEFAULT_VISION_MODEL
     context_tokens: int = Field(default=6000, ge=500)
+    # Let the model server force every step to name a real tool with valid arguments.
+    constrain_tools: bool = True
+    # Sampling temperature for the agent (low = steady tool calls) and the most tokens one
+    # reply may use. None for the temperature means the server's own default.
+    temperature: float | None = Field(default=0.2, ge=0, le=2)
+    max_reply_tokens: int = Field(default=2048, ge=64)
 
     @field_validator("base_url")
     @classmethod
@@ -148,6 +154,9 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
         "DUMBLEDORE_TIMEOUT": "timeout",
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
+        "DUMBLEDORE_CONSTRAIN_TOOLS": "constrain_tools",
+        "DUMBLEDORE_TEMPERATURE": "temperature",
+        "DUMBLEDORE_MAX_REPLY_TOKENS": "max_reply_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
         "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",

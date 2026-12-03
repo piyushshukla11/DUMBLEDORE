@@ -160,6 +160,8 @@ def _make_client(settings: Settings) -> LLMClient:
         base_url=settings.base_url,
         model=settings.model,
         timeout=settings.timeout,
+        temperature=settings.temperature,
+        max_tokens=settings.max_reply_tokens,
     )
 
 
@@ -170,6 +172,8 @@ def _make_fast_client(settings: Settings) -> LLMClient:
         base_url=settings.fast_base_url or settings.base_url,
         model=settings.fast_model or settings.model,
         timeout=settings.timeout,
+        temperature=settings.temperature,
+        max_tokens=settings.max_reply_tokens,
     )
 
 
@@ -337,6 +341,7 @@ async def _ask_with_client(
         on_token=_token_printer(console) if stream else None,
         can_escalate=can_escalate,
         handoff=handoff,
+        constrain=settings.constrain_tools,
         auto_run_safe=settings.auto_run_safe,
         max_steps=max_steps,
         memory=memory_context(settings, question),
@@ -1860,7 +1865,7 @@ def eval_run(
         if not live:
             return await run_cases(cases)
         async with _make_client(settings) as client:
-            return await run_cases(cases, client)
+            return await run_cases(cases, client, constrain=settings.constrain_tools)
 
     try:
         results = _run(go())

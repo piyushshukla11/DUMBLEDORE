@@ -174,7 +174,10 @@ def _check(
 
 
 async def run_case(
-    case: Case, llm: ChatClient | None = None, trace: TraceSink | None = None
+    case: Case,
+    llm: ChatClient | None = None,
+    trace: TraceSink | None = None,
+    constrain: bool = False,
 ) -> CaseResult:
     """Run one case in a throwaway folder. `llm=None` plays the case's script."""
     model: ChatClient = llm if llm is not None else ScriptedLLM(case.script)
@@ -217,11 +220,12 @@ async def run_case(
                 max_steps=case.max_steps,
                 trace=trace,
                 can_escalate=case.expect_escalate is not None,
+                constrain=constrain and live,
             )
         return _check(case, root, result, recorder.executed, test_recorder.executed)
 
 
 async def run_cases(
-    cases: Sequence[Case], llm: ChatClient | None = None
+    cases: Sequence[Case], llm: ChatClient | None = None, constrain: bool = False
 ) -> list[CaseResult]:
-    return [await run_case(case, llm) for case in cases]
+    return [await run_case(case, llm, constrain=constrain) for case in cases]
