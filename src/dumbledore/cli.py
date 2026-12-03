@@ -246,8 +246,9 @@ async def _run_ask(
     (or ones it gives up on) to the main model; `hard` goes straight to the main model."""
     if settings.fast_paths and not hard:
         from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
+        from dumbledore.tools.web import known_sites
 
-        direct = match_fast_path(question)
+        direct = match_fast_path(question, sites=known_sites(settings.site_shortcuts))
         if direct is not None:
             console.print("[dim](answered directly, no model needed)[/dim]")
             return await _ask_with_client(
@@ -1388,6 +1389,81 @@ class _EnterDetector:
         self._armed = False
 
 
+def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
+    """What happens to one spoken request: instant requests need no model, the rest go to it."""
+    from dumbledore.tools.web import known_sites
+    from dumbledore.voice import earcons
+
+    def handler(text: str) -> str:
+        console.print(f"You said: {text}", markup=False)
+        direct = None
+        if settings.fast_paths:
+            from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
+
+            found = match_fast_path(text, sites=known_sites(settings.site_shortcuts))
+            direct = FastPathLLM(found) if found else None
+
+        async def go() -> AgentResult:
+            if direct is not None:
+                return await _ask_with_client(
+                    settings, text, console, direct, voice=True, max_steps=3
+                )
+            async with _make_client(settings) as client:
+                return await _ask_with_client(
+                    settings,
+                    text,
+                    console,
+                    client,
+                    voice=True,
+                    allow_actions=allow_actions,
+                )
+
+        try:
+            result = _run(go())
+        except LLMError as exc:
+            if settings.voice_sounds:
+                earcons.play("error", settings.data_dir / "sounds")
+            return f"The model failed: {exc}"
+        if not result.ok and settings.voice_sounds:
+            earcons.play("error", settings.data_dir / "sounds")
+        reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
+        console.print(reply, markup=False, highlight=False)
+        return reply
+
+    return handler
+
+
+_VOICE_UNIT = """[Unit]
+Description=Dumbledore voice assistant
+After=graphical-session.target sound.target
+
+[Service]
+ExecStart={exe} voice listen
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+"""
+
+
+@voice_app.command("service")
+def voice_service() -> None:
+    """Print a systemd user unit that keeps the voice assistant listening in the background."""
+    import shutil
+
+    exe = shutil.which("dumbledore") or "dumbledore"
+    console = Console(emoji=False)
+    console.print(_VOICE_UNIT.format(exe=exe), markup=False, highlight=False)
+    console.print(
+        "Save it as ~/.config/systemd/user/dumbledore-voice.service, then run:\n"
+        "  systemctl --user enable --now dumbledore-voice\n"
+        "Mute it any time with `dumbledore voice mute`. Anything that needs approval still "
+        "waits for the keyboard, so a background assistant cannot be talked into risky actions.",
+        markup=False,
+    )
+
+
 @voice_app.command("listen")
 def voice_listen(
     push_to_talk: Annotated[
@@ -1410,28 +1486,7 @@ def voice_listen(
     speaker = (
         choose_speaker(settings.piper_model)[0] if settings.speak_replies else None
     )
-
-    def handler(text: str) -> str:
-        console.print(f"You said: {text}", markup=False)
-
-        async def go() -> AgentResult:
-            async with _make_client(settings) as client:
-                return await _ask_with_client(
-                    settings,
-                    text,
-                    console,
-                    client,
-                    voice=True,
-                    allow_actions=allow_actions,
-                )
-
-        try:
-            result = _run(go())
-        except LLMError as exc:
-            return f"The model failed: {exc}"
-        reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
-        console.print(reply, markup=False, highlight=False)
-        return reply
+    handler = _voice_handler(settings, console, allow_actions)
 
     labels = {
         "waiting": "Waiting for the wake word..." if not push_to_talk else "Ready.",
@@ -1442,6 +1497,10 @@ def voice_listen(
 
     def status(name: str) -> None:
         console.print(labels.get(name, name), markup=False)
+        if name == "listening" and settings.voice_sounds:
+            from dumbledore.voice import earcons
+
+            earcons.play("wake", settings.data_dir / "sounds")
 
     detector = _EnterDetector() if push_to_talk else _make_detector(settings)
     console.print(

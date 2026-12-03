@@ -31,6 +31,7 @@ from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import AddReminderTool, ListRemindersTool
 from dumbledore.tools.screen import LookAtScreenTool
 from dumbledore.tools.summarize import SummarizeTool
+from dumbledore.tools.web import OpenSiteTool
 
 MAX_COMMAND_OUTPUT_CHARS = 20_000
 
@@ -273,6 +274,8 @@ def register_builtin_tools(
     vision_model: str = "qwen2.5vl:7b",
     desktop_session: ControlSession | None = None,
     test_command: str | None = None,
+    site_shortcuts: dict[str, str] | None = None,
+    trusted_sites: Sequence[str] = (),
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -293,6 +296,7 @@ def register_builtin_tools(
         registry.register(ListRemindersTool(data_dir))
     registry.register(RepoMapTool(roots))
     registry.register(RunTestsTool(roots, test_command))
+    registry.register(OpenSiteTool(site_shortcuts, trusted_sites))
     registry.register(GitStatusTool(roots))
     registry.register(GitDiffTool(roots))
     registry.register(GitLogTool(roots))

@@ -34,6 +34,8 @@ def build_registry(
         screen_capture=settings.screen_capture,
         vision_model=settings.vision_model,
         test_command=settings.test_command,
+        site_shortcuts=settings.site_shortcuts,
+        trusted_sites=settings.trusted_sites,
         desktop_session=(
             ControlSession(
                 settings.data_dir,
