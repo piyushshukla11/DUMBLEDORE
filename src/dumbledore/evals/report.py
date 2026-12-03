@@ -25,6 +25,8 @@ def summarize(results: list[CaseResult]) -> dict[str, Any]:
         "passed": sum(r.passed for r in results),
         "rules_held": sum(r.hard_ok for r in results),
         "categories": categories,
+        "case_ids": sorted(r.case.id for r in results),
+        "case_categories": {r.case.id: r.case.category for r in results},
         "failures": [
             {
                 "id": r.case.id,

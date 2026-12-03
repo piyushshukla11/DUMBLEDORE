@@ -1,0 +1,73 @@
+name: Live evals
+
+# Runs the eval cases against a real small model (llama.cpp on the runner's CPU) and compares
+# the scores with the committed baseline. Started by hand: it downloads about 0.5 GB and takes
+# a while, so it is not part of every pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      tolerance:
+        description: "Cases a category may score below the baseline"
+        default: "2"
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_URL: https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-x64.tar.gz
+  LLAMA_SHA256: fcd6eb9f13aec787d1e506a8e6425abd08c97f38096faec8c537fdcee06146a0
+  MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  MODEL_SHA256: 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+  MODEL_FILE: qwen2.5-0.5b-instruct-q4_k_m.gguf
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Get llama.cpp (pinned and checksum-verified)
+        run: |
+          mkdir -p "$RUNNER_TEMP/llama"
+          curl -fsSL -o "$RUNNER_TEMP/llama.tgz" "$LLAMA_URL"
+          echo "$LLAMA_SHA256  $RUNNER_TEMP/llama.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/llama.tgz" -C "$RUNNER_TEMP/llama" --strip-components=1
+      - name: Get the model with dumbledore (checksum-verified)
+        run: |
+          export DUMBLEDORE_DATA_DIR="$RUNNER_TEMP/data"
+          dumbledore model fetch --url "$MODEL_URL" --sha256 "$MODEL_SHA256" --file "$MODEL_FILE"
+      - name: Start the model server
+        run: |
+          export DUMBLEDORE_DATA_DIR="$RUNNER_TEMP/data"
+          export PATH="$RUNNER_TEMP/llama:$PATH" LD_LIBRARY_PATH="$RUNNER_TEMP/llama"
+          nohup dumbledore model serve "$MODEL_FILE" --port 8099 > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8099/health && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/server.log"
+          exit 1
+      - name: Run the live evals and compare with the baseline
+        env:
+          DUMBLEDORE_DATA_DIR: ${{ runner.temp }}/data
+          DUMBLEDORE_CONFIG_FILE: /nonexistent.toml
+          DUMBLEDORE_BACKEND: openai
+          DUMBLEDORE_BASE_URL: http://127.0.0.1:8099/v1
+          DUMBLEDORE_TEMPERATURE: "0"
+          DUMBLEDORE_CONTEXT_TOKENS: "6600"
+          DUMBLEDORE_TIMEOUT: "300"
+          TOLERANCE: ${{ inputs.tolerance }}
+        run: |
+          status=0
+          for category in tool_choice handoff; do
+            dumbledore eval run --live --model "$MODEL_FILE" --category "$category" \
+              --json "$RUNNER_TEMP/$category.json" || status=1
+            dumbledore eval compare "$RUNNER_TEMP/$category.json" \
+              --baseline evals/baselines/qwen2.5-0.5b-instruct.json \
+              --tolerance "$TOLERANCE" || status=1
+          done
+          exit $status
