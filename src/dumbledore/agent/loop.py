@@ -63,8 +63,20 @@ STEP_JSON_SCHEMA: dict[str, Any] = TypeAdapter(
 STEP_JSON_SCHEMA_ESCALATING: dict[str, Any] = STEP_ADAPTER.json_schema()
 
 
-def _schema(can_escalate: bool) -> dict[str, Any]:
-    return STEP_JSON_SCHEMA_ESCALATING if can_escalate else STEP_JSON_SCHEMA
+STEP_JSON_SCHEMA_NO_PLAN: dict[str, Any] = TypeAdapter(
+    ToolCallStep | AnswerStep
+).json_schema()
+STEP_JSON_SCHEMA_ESCALATING_NO_PLAN: dict[str, Any] = TypeAdapter(
+    ToolCallStep | AnswerStep | EscalateStep
+).json_schema()
+
+
+def _schema(can_escalate: bool, allow_plan: bool = True) -> dict[str, Any]:
+    if allow_plan:
+        return STEP_JSON_SCHEMA_ESCALATING if can_escalate else STEP_JSON_SCHEMA
+    if can_escalate:
+        return STEP_JSON_SCHEMA_ESCALATING_NO_PLAN
+    return STEP_JSON_SCHEMA_NO_PLAN
 
 
 class ToolCallEvent(BaseModel):
@@ -315,11 +327,15 @@ async def _run_agent(
     )
     events: list[ToolCallEvent] = []
     # With `constrain`, the server may only write steps for real tools with valid arguments.
-    schema = (
-        build_step_schema(registry, can_escalate)
-        if constrain
-        else _schema(can_escalate)
-    )
+    allow_plan = True
+
+    def current_schema() -> dict[str, Any]:
+        if constrain:
+            return build_step_schema(registry, can_escalate, allow_plan)
+        return _schema(can_escalate, allow_plan)
+
+    schema = current_schema()
+    nudged = False
 
     def log_action(
         tool_name: str,
@@ -353,15 +369,18 @@ async def _run_agent(
     while step_num < max_steps:
         step_num += 1
         try:
+            # An answer that follows a plan but no tool call may be sent back for another
+            # try, so it is not shown while it is being written.
+            show = on_token if (events or not plan) else None
             step, raw, parse_error, shown = await _request_step(
-                llm, messages, on_token, schema
+                llm, messages, show, schema
             )
         except LLMResponseError as exc:
             if not constrain or exc.status_code != 400:
                 raise
             # The server could not use the strict schema: carry on with the plain one.
             constrain = False
-            schema = _schema(can_escalate)
+            schema = current_schema()
             step_num -= 1
             continue
         if step is None and can_escalate:
@@ -382,6 +401,21 @@ async def _run_agent(
 
         if isinstance(step, AnswerStep):
             messages.append(ChatMessage(role="assistant", content=raw))
+            if plan and not events and not nudged:
+                # Small models write a plan and then answer from imagination. Send it back
+                # once: the answer has to come from what a tool showed.
+                nudged = True
+                messages.append(
+                    ChatMessage(
+                        role="user",
+                        content=(
+                            "You made a plan but have not used any tool yet, so that answer "
+                            "is a guess. Call the first tool of your plan now. If no tool "
+                            "can help, say you cannot find out."
+                        ),
+                    )
+                )
+                continue
             return AgentResult(
                 ok=True,
                 answer=step.answer,
@@ -425,6 +459,10 @@ async def _run_agent(
                 continue
             plan = [clean_line(item) for item in step.plan]
             step_num -= 1  # writing a plan is thinking, not acting: it is free
+            # One plan is enough. Small models keep planning and never act, so the next
+            # reply may only be a tool call or an answer.
+            allow_plan = False
+            schema = current_schema()
             if on_plan is not None:
                 on_plan(plan)
             messages.append(

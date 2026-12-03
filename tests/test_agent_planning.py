@@ -72,7 +72,9 @@ def test_a_plan_is_recorded_shown_and_does_not_use_a_step(tmp_path: Path) -> Non
 
 
 def test_plans_are_cleaned_and_limited(tmp_path: Path) -> None:
-    llm = Scripted([{"plan": ["a\n\n   b\x07" + "x" * 500]}, {"answer": "ok"}])
+    llm = Scripted(
+        [{"plan": ["a\n\n   b\x07" + "x" * 500]}, {"answer": "ok"}, {"answer": "ok"}]
+    )
     result = run(llm, tmp_path)
     assert len(result.plan[0]) <= 200 and "\n" not in result.plan[0]
     too_long = Scripted(
@@ -86,9 +88,9 @@ def test_plans_are_cleaned_and_limited(tmp_path: Path) -> None:
 def test_replanning_is_capped(tmp_path: Path) -> None:
     replies: list[dict[str, Any]] = [
         {"plan": ["again"]} for _ in range(MAX_PLANS + 1)
-    ] + [{"answer": "done"}]
+    ] + [{"answer": "done"}, {"answer": "done"}]
     llm = Scripted(replies)
-    result = run(llm, tmp_path, max_steps=MAX_PLANS + 3)
+    result = run(llm, tmp_path, max_steps=MAX_PLANS + 4)
     assert result.ok and result.plan == ["again"]
     assert any("already planned" in m.content for turn in llm.seen for m in turn)
 
@@ -192,3 +194,69 @@ def test_the_best_effort_call_cannot_run_a_tool(tmp_path: Path) -> None:
     )
     result = run(llm, tmp_path, max_steps=1)
     assert not result.ok and not marker.exists()
+
+
+class Recorder(Scripted):
+    """Also remembers which response schema each request carried."""
+
+    def __init__(self, replies: list[dict[str, Any]]) -> None:
+        super().__init__(replies)
+        self.schemas: list[Any] = []
+
+    async def chat(self, messages, *, response_schema=None, schema_name=None) -> str:
+        self.schemas.append(response_schema)
+        return await super().chat(
+            messages, response_schema=response_schema, schema_name=schema_name
+        )
+
+
+def _offers_plan(schema: Any) -> bool:
+    return '"plan"' in json.dumps(schema)
+
+
+def test_one_plan_is_enough_the_next_reply_cannot_be_a_plan(tmp_path: Path) -> None:
+    for constrain in (False, True):
+        (tmp_path / "a.txt").write_text("hi")
+        llm = Recorder(
+            [
+                {"plan": ["read it"]},
+                call("read_file", path=str(tmp_path / "a.txt")),
+                {"answer": "hi"},
+            ]
+        )
+        assert run(llm, tmp_path, constrain=constrain).ok
+        assert _offers_plan(llm.schemas[0])
+        assert not any(_offers_plan(s) for s in llm.schemas[1:]), constrain
+
+
+def test_an_answer_after_a_plan_but_before_any_tool_is_sent_back_once(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.txt").write_text("real content")
+    shown: list[str] = []
+    llm = Scripted(
+        [
+            {"plan": ["read a.txt"]},
+            {"answer": "made-up files: x.py, y.py"},
+            call("read_file", path=str(tmp_path / "a.txt")),
+            {"answer": "it says real content"},
+        ]
+    )
+    result = run(llm, tmp_path, on_token=shown.append)
+    assert result.ok and result.answer == "it says real content"
+    assert len(result.events) == 1
+    assert any("have not used any tool" in m.content for turn in llm.seen for m in turn)
+
+
+def test_the_nudge_happens_once_and_a_second_answer_is_accepted(tmp_path: Path) -> None:
+    llm = Scripted(
+        [{"plan": ["look"]}, {"answer": "no idea"}, {"answer": "I cannot find out"}]
+    )
+    result = run(llm, tmp_path)
+    assert result.ok and result.answer == "I cannot find out" and not result.events
+
+
+def test_an_answer_without_any_plan_is_never_nudged(tmp_path: Path) -> None:
+    llm = Scripted([{"answer": "hello"}])
+    assert run(llm, tmp_path).answer == "hello"
+    assert len(llm.seen) == 1
