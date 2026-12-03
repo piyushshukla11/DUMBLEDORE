@@ -149,6 +149,10 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 
 **What works without any model:** reminders, file search (keyword mode), git helpers that only read, log analysis rules, `traces`, `eval run`, and the phone link plumbing. Anything that has to *think* (`ask`, `code`, summaries, the daily brief) needs a model.
 
+### Plain requests skip the model
+
+Requests that are exactly one tool call (`git status`, `what branch am I on`, `git diff`, `last 5 commits`, `ls`, `what files are in src`, `read notes.txt`, `my reminders`, `remind me to call mom tomorrow at 9am`) are answered without asking the model: about 0.7 s on a laptop, and they work when no model server is running. The whole request has to match, so anything with extra words ("read README and summarize it") still goes to the model. Nothing is skipped on the safety side: the request is played through the normal agent loop, so the same permission check, path rules, approval question and action log apply. You see `(answered directly, no model needed)`. `dumbledore code` never uses it, and `DUMBLEDORE_FAST_PATHS=false` turns it off.
+
 ### Constrained output
 
 With `constrain_tools` on (the default), Dumbledore sends the model server a JSON schema that lists every real tool with its own argument shape, so a step can only name a tool that exists with arguments that fit it. If a server cannot use the schema it falls back to the plain one automatically. The result is still validated in code, so this helps the model; it is not what enforces safety.
@@ -315,6 +319,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `base_url` | `DUMBLEDORE_BASE_URL` | `http://localhost:11434/v1` |
 | `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
 | `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
+| `fast_paths` | `DUMBLEDORE_FAST_PATHS` | `true` (answer plain requests like `git status` or `ls` without the model) |
 | `constrain_tools` | `DUMBLEDORE_CONSTRAIN_TOOLS` | `true` (the server may only write steps for real tools with valid arguments) |
 | `temperature` | `DUMBLEDORE_TEMPERATURE` | `0.2` (low keeps tool calls steady) |
 | `max_reply_tokens` | `DUMBLEDORE_MAX_REPLY_TOKENS` | `2048` |

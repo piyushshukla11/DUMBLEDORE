@@ -238,6 +238,15 @@ async def _run_ask(
 ) -> AgentResult:
     """Run one request. With a fast model configured, it answers first and hands hard tasks
     (or ones it gives up on) to the main model; `hard` goes straight to the main model."""
+    if settings.fast_paths and not hard:
+        from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
+
+        direct = match_fast_path(question)
+        if direct is not None:
+            console.print("[dim](answered directly, no model needed)[/dim]")
+            return await _ask_with_client(
+                settings, question, console, FastPathLLM(direct), max_steps=3
+            )
     if not settings.fast_model:
         async with _make_client(settings) as client:
             return await _ask_with_client(
