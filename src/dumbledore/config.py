@@ -63,6 +63,8 @@ class Settings(BaseModel):
     context_tokens: int = Field(default=6000, ge=500)
     # Let the model server force every step to name a real tool with valid arguments.
     constrain_tools: bool = True
+    # Answer plain requests ("git status", "ls", "read x.py") without asking the model.
+    fast_paths: bool = True
     # Sampling temperature for the agent (low = steady tool calls) and the most tokens one
     # reply may use. None for the temperature means the server's own default.
     temperature: float | None = Field(default=0.2, ge=0, le=2)
@@ -155,6 +157,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_TIMEOUT": "timeout",
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
         "DUMBLEDORE_CONSTRAIN_TOOLS": "constrain_tools",
+        "DUMBLEDORE_FAST_PATHS": "fast_paths",
         "DUMBLEDORE_TEMPERATURE": "temperature",
         "DUMBLEDORE_MAX_REPLY_TOKENS": "max_reply_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
