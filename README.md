@@ -155,6 +155,12 @@ With `constrain_tools` on (the default), Dumbledore sends the model server a JSO
 
 Measured on untuned Qwen2.5 at temperature 0 (4-bit, laptop CPU), on and off: 0.5B 2/13 and 2/13 on tool choice, 1.5B 4/13 and 5/13, and no clear change on the hand-off cases. So it guarantees well-formed steps and does not by itself make a small model choose better. Latency was about the same.
 
+### Speed on a slow machine
+
+The start of every prompt (instructions and the tool list) is now identical on every request, and what changes with the question (machine facts, saved notes) comes last. A local server reuses its work on the shared start, so a new question no longer makes it re-read the whole prompt. Measured with llama.cpp and Qwen2.5-1.5B on a laptop CPU: the second and third question each re-read about 30 prompt tokens in 1.5 s, where the old order re-read about 1,240 tokens in 39 s.
+
+Keep the model loaded between questions: llama-server stays loaded while it runs, and for Ollama set `OLLAMA_KEEP_ALIVE=30m` (its default unloads the model after 5 minutes, so the next question pays the full loading cost).
+
 ### Two models: fast first, stronger when needed
 
 Set `fast_model` to a small, quick model and keep `model` as the stronger one. The small model answers first. If it says the task is too hard, gives invalid replies, repeats itself or has not finished in 4 steps, the task goes to the stronger model with a short note of what was already done (changes already made are marked so they are not repeated). `dumbledore code` goes straight to the stronger model. You see a line like `Handing over to <model>: <reason>`. Every approval and safety rule is the same on both tiers.
