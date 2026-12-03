@@ -205,3 +205,26 @@ def test_ask_routes_through_both_models_end_to_end(
     assert out.exit_code == 0, out.output
     assert models == ["tiny", "big"]
     assert "Handing over to big" in out.stdout and "from big" in out.stdout
+
+
+def test_the_default_timeout_suits_a_model_on_a_cpu(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("DUMBLEDORE_CONFIG_FILE", str(tmp_path / "none.toml"))
+    assert cli.load_settings().timeout >= 300
+    monkeypatch.setenv("DUMBLEDORE_TIMEOUT", "45")
+    assert cli.load_settings().timeout == 45
+
+
+def test_a_timeout_tells_the_user_how_to_wait_longer(monkeypatch, tmp_path) -> None:
+    from dumbledore.llm_errors import LLMTimeoutError
+
+    monkeypatch.setenv("DUMBLEDORE_CONFIG_FILE", str(tmp_path / "none.toml"))
+    monkeypatch.setenv("DUMBLEDORE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DUMBLEDORE_FAST_PATHS", "false")
+
+    def slow(settings):
+        raise LLMTimeoutError("Streaming from http://x timed out after 60.0s")
+
+    monkeypatch.setattr("dumbledore.cli._make_client", slow)
+    out = CliRunner().invoke(cli.app, ["ask", "hello there"])
+    assert out.exit_code == 1
+    assert "DUMBLEDORE_TIMEOUT" in out.stdout

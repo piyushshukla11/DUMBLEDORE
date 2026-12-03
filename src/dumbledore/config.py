@@ -42,7 +42,9 @@ class Settings(BaseModel):
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
     auto_run_safe: bool = False
-    timeout: float = Field(default=60.0, gt=0)
+    # Local models on a CPU can take minutes before the first word, so this is a safety net
+    # for a hung server, not a speed limit.
+    timeout: float = Field(default=300.0, gt=0)
     screen_capture: bool = False
     plugins_dir: Path | None = None
     test_command: str | None = None

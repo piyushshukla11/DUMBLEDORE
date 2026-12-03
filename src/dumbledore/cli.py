@@ -153,6 +153,12 @@ traces_app = typer.Typer(
 app.add_typer(traces_app, name="traces")
 
 
+_TIMEOUT_HINT = (
+    "A model running on a CPU can take minutes to start its first reply. Give it longer "
+    "with DUMBLEDORE_TIMEOUT=<seconds> (for example 600), or use a smaller model."
+)
+
+
 def _make_client(settings: Settings) -> LLMClient:
     from dumbledore.llm import LLMClient
 
@@ -387,6 +393,7 @@ def ask(
         raise typer.Exit(code=1) from None
     except LLMTimeoutError as exc:
         console.print(f"[red]Request timed out:[/red] {markup_safe(exc)}")
+        console.print(_TIMEOUT_HINT, markup=False)
         raise typer.Exit(code=1) from None
     except LLMError as exc:
         console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
@@ -715,6 +722,7 @@ def fix(
         raise typer.Exit(code=1) from None
     except LLMTimeoutError as exc:
         console.print(f"[red]Request timed out:[/red] {markup_safe(exc)}")
+        console.print(_TIMEOUT_HINT, markup=False)
         raise typer.Exit(code=1) from None
     except LLMError as exc:
         console.print(f"[red]Model request failed:[/red] {markup_safe(exc)}")
