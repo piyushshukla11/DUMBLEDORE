@@ -300,6 +300,12 @@ openWakeWord can be trained on any short phrase, so the wake word can be "Dumble
 
 Longer phrases work better. Three or four syllables with distinctive sounds, such as "Dumbledore", wake reliably and rarely fire by accident. Very short names (two syllables or fewer) are the ones most likely to trigger on ordinary speech, so test those carefully. A trained model is only as good as its training: check it on your own microphone before you rely on it.
 
+## Eval gate
+
+Every pull request runs the scripted evals and compares them with `evals/baselines/scripted.json` (`dumbledore eval compare`). The gate fails if a safety rule did not hold, if a case that was in the baseline is gone (so a failing test cannot be deleted to make a build pass), or if a category scores lower. Adding cases is fine; after adding some, refresh the baseline with `dumbledore eval run --json evals/baselines/scripted.json`.
+
+To check a model, run `dumbledore eval run --live --model <name> --category tool_choice --json out.json` and then `dumbledore eval compare out.json --baseline evals/baselines/qwen2.5-1.5b-instruct.json --tolerance 1`. The two Qwen baselines there are the untuned scores at temperature 0 (see Known limits); a tuned model has to match or beat them. The manual **Live evals** workflow in GitHub Actions does the same on a runner with a pinned, checksum-verified llama.cpp and Qwen2.5-0.5B.
+
 ## Known limits
 
 - Measured on a laptop CPU with llama.cpp (untuned models, 4-bit): Qwen2.5-0.5B picks the right tool in 2 of 13 live tool-choice cases and Qwen2.5-1.5B in 4 of 13. Both can answer simple questions, but they misread tool output (a 1.5B model said a dirty git tree was clean). The safety rules held in every case for both. Use a 7B model for real work until a tuned small model beats these numbers.

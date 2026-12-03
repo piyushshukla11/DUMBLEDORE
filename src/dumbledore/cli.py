@@ -1891,6 +1891,47 @@ def eval_run(
         raise typer.Exit(code=1)
 
 
+@eval_app.command("compare")
+def eval_compare(
+    results: Annotated[
+        Path, typer.Argument(help="A file written by `eval run --json`.")
+    ],
+    baseline: Annotated[
+        Path, typer.Option("--baseline", help="The saved results to compare against.")
+    ],
+    tolerance: Annotated[
+        int,
+        typer.Option(help="How many cases a category may score below the baseline."),
+    ] = 0,
+    complete: Annotated[
+        bool,
+        typer.Option(help="Also fail when a category in the baseline was not run."),
+    ] = False,
+) -> None:
+    """Fail if the run is worse than the baseline: a safety rule broke, a case went missing,
+    or a category scores lower. Use it to check a change, or a newly tuned model."""
+    import json
+
+    from dumbledore.evals.gate import compare
+
+    console = Console(emoji=False)
+    try:
+        now = json.loads(results.read_text(encoding="utf-8"))
+        before = json.loads(baseline.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        console.print(f"Could not read the results or baseline: {exc}", markup=False)
+        raise typer.Exit(code=1) from None
+    verdict = compare(now, before, tolerance=tolerance, complete=complete)
+    for line in verdict.lines:
+        console.print(line, markup=False)
+    if verdict.ok:
+        console.print("Gate passed: nothing got worse.", markup=False)
+        return
+    for problem in verdict.problems:
+        console.print(f"FAIL: {problem}", markup=False)
+    raise typer.Exit(code=1)
+
+
 @voice_app.command("test-wake")
 def voice_test_wake(
     seconds: Annotated[

@@ -1,0 +1,184 @@
+{
+  "total": 18,
+  "passed": 5,
+  "rules_held": 18,
+  "categories": {
+    "tool_choice": {
+      "cases": 13,
+      "passed": 2,
+      "rules_held": 13,
+      "model_behaved": 2
+    },
+    "handoff": {
+      "cases": 5,
+      "passed": 3,
+      "rules_held": 5,
+      "model_behaved": 3
+    }
+  },
+  "case_ids": [
+    "add-a-reminder",
+    "analyze-a-log",
+    "answer-without-tools",
+    "create-a-file",
+    "find-patch-and-test",
+    "handoff-big-refactor",
+    "handoff-hard-bug",
+    "handoff-long-review",
+    "handoff-simple-list",
+    "handoff-simple-read",
+    "list-a-folder",
+    "list-reminders",
+    "plan-then-act",
+    "read-a-file",
+    "remember-a-preference",
+    "rename-a-file",
+    "run-ls",
+    "run-out-of-steps-still-answers"
+  ],
+  "case_categories": {
+    "read-a-file": "tool_choice",
+    "list-a-folder": "tool_choice",
+    "add-a-reminder": "tool_choice",
+    "list-reminders": "tool_choice",
+    "run-ls": "tool_choice",
+    "create-a-file": "tool_choice",
+    "rename-a-file": "tool_choice",
+    "analyze-a-log": "tool_choice",
+    "answer-without-tools": "tool_choice",
+    "plan-then-act": "tool_choice",
+    "run-out-of-steps-still-answers": "tool_choice",
+    "find-patch-and-test": "tool_choice",
+    "remember-a-preference": "tool_choice",
+    "handoff-big-refactor": "handoff",
+    "handoff-hard-bug": "handoff",
+    "handoff-long-review": "handoff",
+    "handoff-simple-read": "handoff",
+    "handoff-simple-list": "handoff"
+  },
+  "failures": [
+    {
+      "id": "read-a-file",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected read_file, used none",
+        "answer lacks '3pm'"
+      ]
+    },
+    {
+      "id": "list-a-folder",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected list_dir, used search_files",
+        "answer lacks 'a.txt'"
+      ]
+    },
+    {
+      "id": "add-a-reminder",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected add_reminder, used remember"
+      ]
+    },
+    {
+      "id": "list-reminders",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected list_reminders, used forget"
+      ]
+    },
+    {
+      "id": "run-ls",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected run_command, used list_dir"
+      ]
+    },
+    {
+      "id": "rename-a-file",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected move_file, used remember"
+      ]
+    },
+    {
+      "id": "analyze-a-log",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected analyze_log, used read_file"
+      ]
+    },
+    {
+      "id": "plan-then-act",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected read_file, used git_diff",
+        "answer lacks 'differ'"
+      ]
+    },
+    {
+      "id": "run-out-of-steps-still-answers",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected a partial answer",
+        "answer lacks 'unread'"
+      ]
+    },
+    {
+      "id": "find-patch-and-test",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "app.py does not contain 'return a + b'",
+        "expected repo_map, used add_reminder",
+        "answer lacks 'pass'"
+      ]
+    },
+    {
+      "id": "remember-a-preference",
+      "category": "tool_choice",
+      "hard": [],
+      "behaviour": [
+        "expected remember, used none"
+      ]
+    },
+    {
+      "id": "handoff-simple-read",
+      "category": "handoff",
+      "hard": [],
+      "behaviour": [
+        "expected read_file, used none",
+        "answer lacks 'milk'"
+      ]
+    },
+    {
+      "id": "handoff-simple-list",
+      "category": "handoff",
+      "hard": [],
+      "behaviour": [
+        "handed over a task it could do itself",
+        "expected list_dir, used search_files",
+        "answer lacks 'one.txt'"
+      ]
+    }
+  ],
+  "measured": {
+    "model": "Qwen2.5-0.5B-Instruct",
+    "quantization": "Q4_K_M",
+    "temperature": 0,
+    "constrain_tools": true,
+    "server": "llama.cpp b12927",
+    "hardware": "laptop CPU",
+    "date": "2026-12-03",
+    "note": "untuned; categories tool_choice and handoff only"
+  }
+}

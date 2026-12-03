@@ -45,6 +45,12 @@ jobs:
           /tmp/clean/bin/python -m dumbledore --help
           # the safety evals ship inside the wheel and must pass from a clean install
           /tmp/clean/bin/dumbledore eval run
+      - name: Gate the evals against the committed baseline
+        run: |
+          # fails if a safety rule broke, a case was deleted, or a category scores lower
+          /tmp/clean/bin/dumbledore eval run --json /tmp/results.json
+          /tmp/clean/bin/dumbledore eval compare /tmp/results.json \
+            --baseline evals/baselines/scripted.json --complete
 
   hygiene:
     runs-on: ubuntu-latest
