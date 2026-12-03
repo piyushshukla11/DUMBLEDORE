@@ -93,7 +93,7 @@ def _args_schema(parameters: dict[str, Any], prefix: str) -> tuple[dict, dict]:
 
 
 def build_step_schema(
-    registry: ToolRegistry, can_escalate: bool = False
+    registry: ToolRegistry, can_escalate: bool = False, allow_plan: bool = True
 ) -> dict[str, Any]:
     variants: list[dict[str, Any]] = []
     defs: dict[str, Any] = {}
@@ -116,16 +116,21 @@ def build_step_schema(
             "additionalProperties": False,
         }
     )
-    variants.append(
-        {
-            "type": "object",
-            "properties": {
-                "plan": {"type": "array", "items": {"type": "string"}, "minItems": 1}
-            },
-            "required": ["plan"],
-            "additionalProperties": False,
-        }
-    )
+    if allow_plan:
+        variants.append(
+            {
+                "type": "object",
+                "properties": {
+                    "plan": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                    }
+                },
+                "required": ["plan"],
+                "additionalProperties": False,
+            }
+        )
     if can_escalate:
         variants.append(
             {
