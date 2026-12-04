@@ -101,7 +101,10 @@ def _log(m):
 @_rule(
     r"(?:ls|list (?:the )?(?:files|folder|directory)|"
     r"what(?:'s| is| files are| files is) (?:in|here)(?: this| the current)?(?: folder| directory)?|"
-    r"what files are (?:here|in this (?:folder|directory)))"
+    r"what files are (?:here|in this (?:folder|directory))|"
+    # Without this, "this folder" reads as a folder called "this".
+    r"(?:ls|list|show(?: me)?) (?:the )?(?:files|contents) "
+    r"(?:here|in here|(?:in|of) (?:this|my|the current|current) (?:folder|directory)))"
 )
 def _ls_here(_m):
     return FastPath("list_dir", {"path": "."})
