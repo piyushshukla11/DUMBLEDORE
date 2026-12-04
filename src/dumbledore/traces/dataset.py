@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from dumbledore.agent.loop import STEP_ADAPTER, AnswerStep, ToolCallStep
+from dumbledore.agent.loop import STEP_ADAPTER, AnswerStep, EscalateStep, ToolCallStep
 from dumbledore.traces.recorder import Trace, scrub
 
 MAX_EXAMPLE_CHARS = 80_000
@@ -20,7 +21,8 @@ def validate_example(messages: list[dict[str, str]]) -> str | None:
     """None if this is a good training example, otherwise the reason it is not.
 
     What the model is being taught is the exact reply format of the agent loop, so every
-    assistant turn must parse as a real step, and the conversation must end in an answer.
+    assistant turn must parse as a real step, and the conversation must end the way a run
+    ends: in an answer, or in a hand-off when the prompt offered one.
     """
     if len(messages) < 3:
         return "too short"
@@ -42,7 +44,11 @@ def validate_example(messages: list[dict[str, str]]) -> str | None:
     if last["role"] != "assistant":
         return "does not end with an assistant reply"
     try:
-        if not isinstance(STEP_ADAPTER.validate_json(last["content"]), AnswerStep):
+        final = STEP_ADAPTER.validate_json(last["content"])
+        if isinstance(final, EscalateStep):
+            if '{"escalate"' not in messages[0]["content"]:
+                return "hands off although the prompt does not offer it"
+        elif not isinstance(final, AnswerStep):
             return "does not end with an answer"
     except ValidationError:
         return "does not end with an answer"
@@ -189,6 +195,39 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             raise ValueError(f"line {number}: {reason}")
         examples.append(example)
     return examples
+
+
+def encode_for_training(
+    messages: list[dict[str, str]],
+    render: Callable[[list[dict[str, str]], bool], str],
+    tokenize: Callable[[str], list[int]],
+    ignore: int = -100,
+) -> tuple[list[int], list[int]]:
+    """Token ids and labels in which only the model's own replies are learned.
+
+    Most of every example is the same long system prompt; learning to repeat it would waste
+    nearly all of the training. `render(messages, add_generation_prompt)` is the base
+    model's chat template. Each reply is whatever the template adds after the point where
+    the model would start writing.
+    """
+    full = render(messages, False)
+    ids: list[int] = []
+    labels: list[int] = []
+    done = 0
+    for index, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        start = render(messages[:index], True)
+        end = render(messages[: index + 1], False)
+        if not (end.startswith(start) and full.startswith(end) and len(start) >= done):
+            raise ValueError("the chat template rewrites earlier turns")
+        before = tokenize(full[done : len(start)])
+        reply = tokenize(full[len(start) : len(end)])
+        ids += before + reply
+        labels += [ignore] * len(before) + reply
+        done = len(end)
+    rest = tokenize(full[done:])
+    return ids + rest, labels + [ignore] * len(rest)
 
 
 def stats(examples: list[dict[str, Any]]) -> dict[str, Any]:

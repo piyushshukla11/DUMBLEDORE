@@ -20,6 +20,7 @@ from dumbledore.tools.builtin import register_builtin_tools
 from dumbledore.traces.dataset import (
     build_examples,
     dedupe,
+    encode_for_training,
     is_auto_good,
     merge_adjacent,
     read_jsonl,
@@ -520,3 +521,43 @@ def test_advice_is_honest_about_small_data() -> None:
         )
         == []
     )
+
+
+def test_a_hand_off_ends_a_run_only_when_it_was_offered() -> None:
+    offered = [
+        {"role": "system", "content": '4. {"escalate": "<why>"}'},
+        {"role": "user", "content": "rewrite everything"},
+        {"role": "assistant", "content": '{"escalate": "large rewrite"}'},
+    ]
+    assert validate_example(offered) is None
+    offered[0] = {"role": "system", "content": "no hand-off here"}
+    assert "does not offer" in validate_example(offered)  # type: ignore[operator]
+
+
+def _template(messages: list[dict[str, str]], generation: bool) -> str:
+    text = "".join(f"<{m['role']}>{m['content']}</>" for m in messages)
+    return text + ("<assistant>" if generation else "")
+
+
+def test_only_the_replies_are_learned() -> None:
+    messages = [
+        {"role": "system", "content": "rules"},
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "A1"},
+        {"role": "user", "content": "tool says"},
+        {"role": "assistant", "content": "A2"},
+    ]
+    ids, labels = encode_for_training(
+        messages, _template, lambda text: [ord(c) for c in text]
+    )
+    assert "".join(map(chr, ids)) == _template(messages, False)
+    learned = "".join(chr(i) for i in labels if i != -100)
+    assert learned == "A1</>A2</>"
+
+
+def test_a_template_that_rewrites_history_is_refused() -> None:
+    def odd(messages: list[dict[str, str]], generation: bool) -> str:
+        return f"{len(messages)}" + _template(messages, generation)
+
+    with pytest.raises(ValueError, match="rewrites"):
+        encode_for_training(GOOD, odd, lambda text: [ord(c) for c in text])

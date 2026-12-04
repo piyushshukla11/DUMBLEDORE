@@ -250,15 +250,15 @@ The pairing link looks like `dumbledore://pair?host=192.168.1.20&port=8765&fp=<s
 
 ## Training a better model
 
-A 7B model that follows the tool-calling format a little more reliably is worth more than most new features. The loop:
+A small model that follows the tool-calling format more reliably is worth more than most new features. The loop:
 
 1. Turn recording on for a few weeks: `DUMBLEDORE_TRACES=true`. Rate runs with `dumbledore traces rate <id> good|bad`.
 2. `dumbledore traces export data.jsonl --gold` writes `data.train.jsonl` and `data.valid.jsonl`.
 3. Check the data without a GPU: `python training/finetune.py --train data.train.jsonl --valid data.valid.jsonl --dry-run`. It tells you honestly if there is too little data (the built-in examples alone are only 13).
-4. Train on a machine with a GPU (a free Colab one is enough for a 7B model in 4-bit): `pip install -r training/requirements.txt`, then run the script without `--dry-run`.
+4. Train on a machine with a CUDA GPU: `pip install -r training/requirements.txt`, then run the script without `--dry-run`. It defaults to a 1.5B base (`--base` picks another; check its licence before publishing weights), learns only the model's replies, not the long prompt, and leaves out examples longer than `--max-length`.
 5. Convert the result for Ollama (merge the adapter, convert with llama.cpp, `ollama create`) and **measure it** against the original: `dumbledore eval run --live --model dumbledore-tuned`. The model only counts if the tool-choice score goes up and the safety rules still hold.
 
-The data checking and the export are tested; the training step follows the standard TRL + PEFT recipe but has not been run end to end by the author, and these libraries change quickly, so expect to adjust a flag.
+The data checking, the export and the reply masking are tested. A two-step trial on a 0.5B model on a CPU ran to a saved adapter (torch 2.15, transformers 5.26, peft 0.22); that shows the steps work, not that the model improves. A GPU run with 4-bit loading has not been tried by the author, and these libraries change quickly.
 
 ## MCP servers
 

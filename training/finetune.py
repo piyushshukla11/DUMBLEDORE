@@ -6,9 +6,13 @@
 --dry-run checks the data and prints what a run would do. It needs only Dumbledore itself.
 A real run needs a GPU and the packages in training/requirements.txt.
 
-Note from the author: the data checking is tested; the training step below follows the
-standard TRL + PEFT recipe but has not been run end to end by the author. Library versions
-move quickly, so read its output, and expect to adjust a flag or two.
+Only the model's replies are learned; the prompt and tool output are masked out. The data
+checking and masking are tested. A GPU run with 4-bit loading has not been done by the
+author, so read its output, and expect to adjust a flag or two.
+
+A tiny trial on a machine without a GPU (slow, only proves the steps work):
+
+    python training/finetune.py --train t.jsonl --base Qwen/Qwen2.5-0.5B-Instruct --cpu --max-steps 2 --accumulate 1
 """
 
 from __future__ import annotations
@@ -18,9 +22,9 @@ import json
 import sys
 from pathlib import Path
 
-from dumbledore.traces.dataset import read_jsonl, stats
+from dumbledore.traces.dataset import encode_for_training, read_jsonl, stats
 
-DEFAULT_BASE = "Qwen/Qwen2.5-7B-Instruct"
+DEFAULT_BASE = "Qwen/Qwen2.5-1.5B-Instruct"
 MIN_EXAMPLES_FOR_A_REAL_RUN = 200
 
 
@@ -53,66 +57,133 @@ def advice(info: dict) -> list[str]:
 
 def train(
     args: argparse.Namespace,
-) -> None:  # pragma: no cover - needs a GPU and the training packages
+) -> None:  # pragma: no cover - needs the training packages
     try:
         import torch
-        from datasets import load_dataset
-        from peft import LoraConfig
-        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-        from trl import SFTConfig, SFTTrainer
+        from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+        from transformers import (
+            AutoModelForCausalLM,
+            AutoTokenizer,
+            BitsAndBytesConfig,
+            Trainer,
+            TrainingArguments,
+        )
     except ImportError as exc:
         sys.exit(
             f"Missing a training package ({exc.name}). Install: pip install -r training/requirements.txt"
         )
-    if not torch.cuda.is_available():
+    gpu = torch.cuda.is_available()
+    if not gpu and not args.cpu:
         sys.exit(
-            "No GPU found. Run this on a machine with a CUDA GPU (a free Colab one works for 7B with 4-bit)."
+            "No GPU found. Run this on a machine with a CUDA GPU, or pass --cpu for a tiny trial run."
         )
 
     tokenizer = AutoTokenizer.from_pretrained(args.base)
-    model = AutoModelForCausalLM.from_pretrained(
-        args.base,
-        quantization_config=BitsAndBytesConfig(
+
+    def render(messages: list[dict[str, str]], generation: bool) -> str:
+        return tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=generation
+        )
+
+    def tokenize(text: str) -> list[int]:
+        return tokenizer(text, add_special_tokens=False)["input_ids"]
+
+    def prepare(path: Path) -> list[dict[str, list[int]]]:
+        rows, too_long = [], 0
+        for example in read_jsonl(path):
+            ids, labels = encode_for_training(example["messages"], render, tokenize)
+            # Cutting an example would cut off the answer, so long ones are left out.
+            if len(ids) > args.max_length:
+                too_long += 1
+                continue
+            rows.append({"input_ids": ids, "labels": labels})
+        print(
+            f"{path}: {len(rows)} examples, {too_long} longer than {args.max_length} tokens left out"
+        )
+        if not rows:
+            sys.exit("No examples left; raise --max-length.")
+        return rows
+
+    train_rows = prepare(args.train)
+    valid_rows = prepare(args.valid) if args.valid and args.valid.exists() else None
+
+    quantize = gpu and not args.no_4bit
+    options: dict = {}
+    if quantize:
+        options["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.bfloat16,
-        ),
-        device_map="auto",
-    )
-    files = {"train": str(args.train)}
-    if args.valid and args.valid.exists():
-        files["validation"] = str(args.valid)
-    data = load_dataset("json", data_files=files)
-    trainer = SFTTrainer(
-        model=model,
-        processing_class=tokenizer,
-        train_dataset=data["train"],
-        eval_dataset=data.get("validation"),
-        peft_config=LoraConfig(
+            bnb_4bit_compute_dtype=torch.float16,
+        )
+        options["device_map"] = {"": 0}
+    model = AutoModelForCausalLM.from_pretrained(args.base, **options)
+    model.config.use_cache = False
+    if quantize:
+        model = prepare_model_for_kbit_training(model)
+    else:
+        model.enable_input_require_grads()
+    model = get_peft_model(
+        model,
+        LoraConfig(
             r=16,
             lora_alpha=32,
             lora_dropout=0.05,
             task_type="CAUSAL_LM",
             target_modules="all-linear",
         ),
-        args=SFTConfig(
+    )
+
+    pad = tokenizer.pad_token_id
+    if pad is None:
+        pad = tokenizer.eos_token_id
+
+    def collate(rows: list[dict[str, list[int]]]) -> dict:
+        width = max(len(r["input_ids"]) for r in rows)
+
+        def padded(key: str, value: int):
+            return torch.tensor(
+                [r[key] + [value] * (width - len(r[key])) for r in rows]
+            )
+
+        mask = [
+            [1] * len(r["input_ids"]) + [0] * (width - len(r["input_ids"]))
+            for r in rows
+        ]
+        return {
+            "input_ids": padded("input_ids", pad),
+            "labels": padded("labels", -100),
+            "attention_mask": torch.tensor(mask),
+        }
+
+    trainer = Trainer(
+        model=model,
+        train_dataset=train_rows,
+        eval_dataset=valid_rows,
+        data_collator=collate,
+        args=TrainingArguments(
             output_dir=str(args.out),
             num_train_epochs=args.epochs,
+            max_steps=args.max_steps,
             per_device_train_batch_size=1,
-            gradient_accumulation_steps=8,
+            per_device_eval_batch_size=1,
+            gradient_accumulation_steps=args.accumulate,
+            gradient_checkpointing=True,
             learning_rate=args.learning_rate,
-            max_length=args.max_length,
-            logging_steps=5,
-            bf16=True,
+            logging_steps=1 if args.max_steps > 0 else 5,
+            fp16=gpu,
+            use_cpu=not gpu,
+            remove_unused_columns=False,
             report_to="none",
         ),
     )
     trainer.train()
+    if valid_rows:
+        print(trainer.evaluate())
     trainer.save_model(str(args.out))
+    tokenizer.save_pretrained(str(args.out))
     print(
         f"\nSaved the adapter to {args.out}.\nNext: merge it into the base model, convert to GGUF with "
-        "llama.cpp, then `ollama create dumbledore-tuned -f Modelfile` and compare with "
-        "`dumbledore eval run --live --model dumbledore-tuned`."
+        "llama.cpp, then `dumbledore model serve` it and compare with `dumbledore eval run --live`."
     )
 
 
@@ -126,6 +197,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("tuned"))
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--learning-rate", type=float, default=2e-4)
+    parser.add_argument("--accumulate", type=int, default=16)
+    parser.add_argument(
+        "--max-steps", type=int, default=-1, help="Stop early (trial runs)."
+    )
+    parser.add_argument(
+        "--no-4bit", action="store_true", help="Load full weights on the GPU."
+    )
+    parser.add_argument("--cpu", action="store_true", help="Allow a run without a GPU.")
     parser.add_argument("--max-length", type=int, default=4096)
     parser.add_argument("--dry-run", action="store_true", help="Only check the data.")
     args = parser.parse_args(argv)
