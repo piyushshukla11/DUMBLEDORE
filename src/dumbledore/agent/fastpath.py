@@ -152,12 +152,25 @@ def _site_request(text: str, names: Collection[str]) -> FastPath | None:
     return None
 
 
+def _app_request(text: str, apps: Collection[str]) -> FastPath | None:
+    """ "open spotify", "launch the terminal". Only names of installed programs."""
+    found = re.fullmatch(
+        r"(?:open|launch|start)(?: up)?(?: the| my)? (?P<a>.{1,60}?)(?: app)?", text
+    )
+    if found and found.group("a") in apps:
+        return FastPath("open_app", {"name": found.group("a")})
+    return None
+
+
 def match_fast_path(
-    request: str, sites: Collection[str] | None = None
+    request: str,
+    sites: Collection[str] | None = None,
+    apps: Collection[str] | None = None,
 ) -> FastPath | None:
     """The one tool call that answers this request, or None to ask the model.
 
-    `sites` are the website names the user can open by voice (default: the built-in ones)."""
+    `sites` are the website names the user can open by voice (default: the built-in ones),
+    `apps` the names of installed programs (default: none)."""
     request = request.strip()
     if not request or len(request) > MAX_REQUEST_CHARS or "\n" in request:
         return None
@@ -165,6 +178,9 @@ def match_fast_path(
     found_site = _site_request(text, set(DEFAULT_SITES) if sites is None else sites)
     if found_site is not None:
         return found_site
+    found_app = _app_request(text, apps or ())
+    if found_app is not None:
+        return found_app
     # Staged diff must be tried before the general diff.
     ordered = sorted(_RULES, key=lambda rule: rule[1] is not _diff_staged)
     for pattern, build in ordered:

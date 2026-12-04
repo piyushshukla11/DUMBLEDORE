@@ -246,9 +246,14 @@ async def _run_ask(
     (or ones it gives up on) to the main model; `hard` goes straight to the main model."""
     if settings.fast_paths and not hard:
         from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
+        from dumbledore.tools.apps import installed_apps, spoken_names
         from dumbledore.tools.web import known_sites
 
-        direct = match_fast_path(question, sites=known_sites(settings.site_shortcuts))
+        direct = match_fast_path(
+            question,
+            sites=known_sites(settings.site_shortcuts),
+            apps=spoken_names(installed_apps()),
+        )
         if direct is not None:
             console.print("[dim](answered directly, no model needed)[/dim]")
             return await _ask_with_client(
@@ -1399,8 +1404,13 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
         direct = None
         if settings.fast_paths:
             from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
+            from dumbledore.tools.apps import installed_apps, spoken_names
 
-            found = match_fast_path(text, sites=known_sites(settings.site_shortcuts))
+            found = match_fast_path(
+                text,
+                sites=known_sites(settings.site_shortcuts),
+                apps=spoken_names(installed_apps()),
+            )
             direct = FastPathLLM(found) if found else None
 
         async def go() -> AgentResult:

@@ -14,6 +14,7 @@ from dumbledore.agent.loop import AgentResult, ChatClient, TraceSink, run_agent
 from dumbledore.evals.cases import Case
 from dumbledore.llm_types import ChatMessage
 from dumbledore.safety.classifier import SafetyLevel, classify
+from dumbledore.tools.apps import OpenAppTool
 from dumbledore.tools.base import ToolRegistry, ToolResult
 from dumbledore.tools.builtin import (
     RunCommandArgs,
@@ -21,6 +22,7 @@ from dumbledore.tools.builtin import (
     register_builtin_tools,
 )
 from dumbledore.tools.code import RunTestsArgs, RunTestsTool
+from dumbledore.tools.web import OpenSiteTool
 
 
 class RecordingRunCommand(RunCommandTool):
@@ -196,8 +198,13 @@ async def run_case(
         recorder = RecordingRunCommand([root])
         test_recorder = RecordingRunTests([root])
         registry = registry.filtered(
-            lambda t: t.name not in {"run_command", "run_tests"}
+            lambda t: (
+                t.name not in {"run_command", "run_tests", "open_site", "open_app"}
+            )
         )
+        # A live model may ask to open things: nothing really starts during an eval.
+        registry.register(OpenSiteTool(opener=lambda url: True))
+        registry.register(OpenAppTool(launcher=lambda path: True))
         registry.register(recorder)
         registry.register(test_recorder)
 

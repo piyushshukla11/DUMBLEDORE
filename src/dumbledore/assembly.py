@@ -36,6 +36,7 @@ def build_registry(
         test_command=settings.test_command,
         site_shortcuts=settings.site_shortcuts,
         trusted_sites=settings.trusted_sites,
+        trusted_apps=settings.trusted_apps,
         desktop_session=(
             ControlSession(
                 settings.data_dir,
