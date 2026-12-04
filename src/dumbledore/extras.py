@@ -12,6 +12,7 @@ import sys
 
 EXTRAS = {
     "voice": ("sounddevice", "numpy", "openwakeword", "faster-whisper"),
+    "speech": ("piper-tts",),
     "phone": ("starlette", "uvicorn", "cryptography", "segno"),
 }
 
@@ -21,7 +22,11 @@ def install_command(extra: str) -> str:
 
 
 def missing_packages(extra: str) -> str:
-    what = {"voice": "Voice needs", "phone": "The phone link needs"}[extra]
+    what = {
+        "voice": "Voice needs",
+        "speech": "Speaking needs",
+        "phone": "The phone link needs",
+    }[extra]
     return (
         f"{what} extra packages that this copy of Dumbledore does not have. Install them with:\n"
         f"{install_command(extra)}"

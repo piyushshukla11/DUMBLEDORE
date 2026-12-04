@@ -92,7 +92,7 @@ def test_say(env: Path, monkeypatch) -> None:
             said.append(text)
             return True
 
-    monkeypatch.setattr(cli, "choose_speaker", lambda m: (S(), "fake"))
+    monkeypatch.setattr(cli, "choose_speaker", lambda m, **_: (S(), "fake"))
     assert runner.invoke(app, ["voice", "say", "hello"]).exit_code == 0
     assert said == ["hello"]
 
