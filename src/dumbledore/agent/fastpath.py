@@ -29,6 +29,28 @@ class FastPath:
     args: dict[str, Any]
 
 
+# The words people put around a spoken request: "okay, can you open the browser, please".
+_LEAD = re.compile(
+    r"^(?:(?:um+|uh+|uhm|erm|hmm+|hey|hi|okay|ok|so|now|jarvis|dumbledore|please"
+    r"|(?:can|could|would|will) you)\b[,.!]?\s*)+",
+    re.IGNORECASE,
+)
+# After a comma "please" is never part of the request.
+_TRAIL_COMMA = re.compile(r",\s*(?:please|thanks|thank you)$", re.IGNORECASE)
+_TRAIL = re.compile(r"\s+(?:please|for me)$", re.IGNORECASE)
+# These end in free words ("search for ..."), which are left exactly as said.
+_FREE_TEXT = re.compile(r"^(?:search|find|look up|play|remind)\b", re.IGNORECASE)
+
+
+def plain_words(request: str) -> str:
+    """The request without politeness and hesitation around it."""
+    text = _LEAD.sub("", request.strip()).rstrip("?!. ")
+    text = _TRAIL_COMMA.sub("", text)
+    if not _FREE_TEXT.match(text):
+        text = _TRAIL.sub("", text)
+    return text
+
+
 def _norm(text: str) -> str:
     return " ".join(text.strip().rstrip("?!. ").split()).lower()
 
@@ -45,7 +67,7 @@ def _rule(pattern: str):
 
 
 @_rule(
-    r"(?:git status|status|git st|what(?:'s| is| has)? (?:changed|modified)(?: in git)?"
+    r"(?:git status|get status|status|git st|what(?:'s| is| has)? (?:changed|modified)(?: in git)?"
     r"|(?:which|what) (?:git )?branch am i on|what branch is this"
     r"|is (?:my|the) (?:git )?(?:tree|repo|repository|working tree) clean)"
 )
@@ -53,7 +75,9 @@ def _status(_m):
     return FastPath("git_status", {"repo": "."})
 
 
-@_rule(r"(?:git diff|show (?:me )?(?:the )?diff|what(?:'s| is) (?:in )?the diff)")
+@_rule(
+    r"(?:git diff|get diff|show (?:me )?(?:the )?diff|what(?:'s| is) (?:in )?the diff)"
+)
 def _diff(_m):
     return FastPath("git_diff", {"repo": ".", "staged": False})
 
@@ -64,8 +88,8 @@ def _diff_staged(_m):
 
 
 @_rule(
-    r"(?:git log|(?:show )?(?:the )?(?:recent |latest )?commits|"
-    r"(?:show )?(?:the )?(?:git )?(?:log|history)|last (?P<n>\d{1,2}) commits)"
+    r"(?:git log|get log|(?:show (?:me )?)?(?:the |my )?(?:recent |latest )?commits|"
+    r"(?:show (?:me )?)?(?:the )?(?:git )?(?:log|history)|last (?P<n>\d{1,2}) commits)"
 )
 def _log(m):
     n = int(m.groupdict().get("n") or 10)
@@ -92,7 +116,7 @@ def _ls_path(m):
 
 
 @_rule(
-    r"(?:list |show |what are )?(?:my )?reminders"
+    r"(?:list |show (?:me )?|what are )?(?:my )?reminders"
     r"|what(?:'s| is) on my reminders"
 )
 def _reminders(_m):
@@ -174,6 +198,7 @@ def match_fast_path(
     request = request.strip()
     if not request or len(request) > MAX_REQUEST_CHARS or "\n" in request:
         return None
+    request = plain_words(request)
     text = _norm(request)
     found_site = _site_request(text, set(DEFAULT_SITES) if sites is None else sites)
     if found_site is not None:

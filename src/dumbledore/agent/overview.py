@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from dumbledore.agent.fastpath import plain_words
+
 # Kept small: a 3B model served with a 4096 token window has little room after the
 # tool list, and text that does not fit is silently dropped by the server.
 README_BYTES = 2500
@@ -23,7 +25,8 @@ MANIFESTS = ("pyproject.toml", "package.json", "Cargo.toml", "go.mod")
 
 _THING = r"(?:project|repo|repository|codebase|code base)"
 _ASKS = re.compile(
-    rf"(?:what (?:does|is) this {_THING}(?: do| about| for)?"
+    rf"(?:(?:tell me )?what (?:does|is) this {_THING}(?: do| about| for)?"
+    rf"|(?:tell me )?what this {_THING} (?:does|is(?: about| for)?)"
     rf"|(?:give me |show me )?(?:an |a quick )?overview(?: of (?:this|the) {_THING})?"
     rf"|(?:explain|describe|summari[sz]e) (?:this|the) {_THING}(?: to me)?"
     rf"|(?:tell me about|what(?:'s| is) in) this {_THING})",
@@ -35,7 +38,7 @@ Step = dict[str, Any]
 
 def overview_steps(request: str, folder: Path) -> list[Step] | None:
     """The reads that should come before the model's first turn, or None."""
-    text = " ".join(request.strip().rstrip("?!. ").split())
+    text = " ".join(plain_words(request).split())
     if not _ASKS.fullmatch(text):
         return None
 
