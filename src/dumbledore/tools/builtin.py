@@ -13,6 +13,7 @@ from dumbledore.desktop.control import ControlSession
 from dumbledore.retrieval.search import search_index
 from dumbledore.retrieval.store import IndexStore
 from dumbledore.safety.classifier import SafetyLevel, Verdict, classify
+from dumbledore.tools.apps import OpenAppTool as InstalledAppTool
 from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.code import ApplyPatchTool, RepoMapTool, RunTestsTool
 from dumbledore.tools.desktop import ClickTool, KeyTool, OpenAppTool, TypeTool
@@ -276,6 +277,7 @@ def register_builtin_tools(
     test_command: str | None = None,
     site_shortcuts: dict[str, str] | None = None,
     trusted_sites: Sequence[str] = (),
+    trusted_apps: Sequence[str] = (),
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -297,6 +299,7 @@ def register_builtin_tools(
     registry.register(RepoMapTool(roots))
     registry.register(RunTestsTool(roots, test_command))
     registry.register(OpenSiteTool(site_shortcuts, trusted_sites))
+    registry.register(InstalledAppTool(trusted_apps))
     registry.register(GitStatusTool(roots))
     registry.register(GitDiffTool(roots))
     registry.register(GitLogTool(roots))

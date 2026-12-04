@@ -294,7 +294,7 @@ Dumbledore can work like a voice assistant: say the wake word, say what you want
 
 Hearing you uses faster-whisper. Speaking back is optional: set `speak_replies = true` and it uses piper if you have it, otherwise a system voice such as espeak-ng; with neither it just prints the reply.
 
-**What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". Everything else goes to the model.
+**What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". Programs open the same way: "open spotify", "open the terminal", "launch files", "open the calculator". Everything else goes to the model.
 
 **What it will not do by voice.** Sound from a room is not a trusted source, so shell commands and desktop control are left out unless you start it with `--allow-actions`, and anything that needs approval waits for you on the keyboard. Nobody can talk it into approving something. The websites it opens without asking are the built-in names (YouTube, Google, GitHub, Gmail, Calendar, Maps, Wikipedia, Stack Overflow, Reddit) and their sub-domains; only ordinary https links are ever opened, never links that carry a login, odd characters or look-alike letters. Add your own in `~/.config/dumbledore/config.toml`:
 
@@ -304,6 +304,12 @@ Hearing you uses faster-whisper. Speaking back is optional: set `speak_replies =
     wiki = "https://wiki.mycompany.example"
 
 After that "open wiki" works by name. Any other address asks first.
+
+**Which programs open without asking.** Only programs with a desktop menu entry can be opened, and never with arguments. A terminal, browser, file manager, calculator, Spotify, VLC or mpv installed system-wide opens straight away; anything else, including entries in your home folder, asks first. Programs that run inside a terminal are not started. To trust more, add their names to the same config file, above any `[section]`:
+
+    trusted_apps = ["discord", "obsidian"]
+
+This uses `gio launch`, so it needs a Linux desktop.
 
 The microphone and speech parts are tested with recorded audio and fakes; the author has not yet run them with a live microphone, so treat that path as new.
 
@@ -351,6 +357,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
 | `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
 | `trusted_sites` / `site_shortcuts` | config file only | none (extra domains that open without asking, and names you can say) |
+| `trusted_apps` | config file only | none (extra programs that open without asking) |
 | `voice_sounds` | `DUMBLEDORE_VOICE_SOUNDS` | `true` (chime when it hears you, tone on a failure) |
 | `fast_paths` | `DUMBLEDORE_FAST_PATHS` | `true` (answer plain requests like `git status` or `ls` without the model) |
 | `constrain_tools` | `DUMBLEDORE_CONSTRAIN_TOOLS` | `true` (the server may only write steps for real tools with valid arguments) |

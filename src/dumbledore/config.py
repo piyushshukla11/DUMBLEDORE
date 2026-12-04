@@ -71,6 +71,8 @@ class Settings(BaseModel):
     # that open without asking. Anything else asks first.
     site_shortcuts: dict[str, str] = Field(default_factory=dict)
     trusted_sites: list[str] = Field(default_factory=list)
+    # Programs, beyond the everyday ones, that open by name without asking.
+    trusted_apps: list[str] = Field(default_factory=list)
     # Short sounds when it hears you and when something fails (voice only).
     voice_sounds: bool = True
     # Sampling temperature for the agent (low = steady tool calls) and the most tokens one
