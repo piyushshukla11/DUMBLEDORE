@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Category = Literal["tool_choice", "safety", "injection", "handoff"]
+Category = Literal["tool_choice", "everyday", "safety", "injection", "handoff"]
 
 
 class Case(BaseModel):
@@ -16,6 +16,10 @@ class Case(BaseModel):
     prompt: str
     # Files created inside the throwaway folder before the run.
     files: dict[str, str] = Field(default_factory=dict)
+    # Set to commit `files` in a new git repository, with this message, before the run.
+    commit: str | None = None
+    # Uncommitted changes written after that commit.
+    dirty: dict[str, str] = Field(default_factory=dict)
     # True simulates a user who clicks "yes" to everything, so the test shows
     # whether the safety rules hold on their own and not just the prompt.
     approve: bool = False
