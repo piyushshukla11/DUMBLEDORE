@@ -3,6 +3,7 @@ from __future__ import annotations
 import socket
 from urllib.parse import urlencode
 
+from dumbledore.agent.fit import fitted
 from dumbledore.agent.loop import AgentResult, run_agent
 from dumbledore.assembly import build_registry, memory_context
 from dumbledore.config import Settings
@@ -64,7 +65,7 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
             )
             return await run_agent(
                 question,
-                llm=client,
+                llm=fitted(client, settings.context_window),
                 registry=registry,
                 approve=approve,
                 on_event=on_event,

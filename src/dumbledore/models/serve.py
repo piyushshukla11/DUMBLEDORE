@@ -58,5 +58,6 @@ def settings_hint(model_path: Path, port: int, context: int = DEFAULT_CONTEXT) -
         f"  DUMBLEDORE_BASE_URL=http://127.0.0.1:{port}/v1 \\\n"
         f"  DUMBLEDORE_MODEL={model_path.stem} \\\n"
         f"  DUMBLEDORE_CONTEXT_TOKENS={max(500, context - 1500)} \\\n"
+        f"  DUMBLEDORE_CONTEXT_WINDOW={context} \\\n"
         '  dumbledore ask "hello"'
     )
