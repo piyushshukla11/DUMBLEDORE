@@ -256,6 +256,8 @@ All calls are JSON over HTTPS with `Authorization: Bearer <token>` except `pair`
 | `GET /v1/memory` | Saved notes, read-only (saving stays on the computer) |
 | `POST /v1/reminders/{id}/done`, `/dismiss`, `/snooze` `{until}` | Change a reminder |
 
+Questions from the phone take the same shortcuts as typed ones: plain requests are answered without the model, project overviews read the README first, and with `fast_model` set the small model answers first and hands hard tasks on. The tools stay restricted and every approval still goes to the phone.
+
 The pairing link looks like `dumbledore://pair?host=192.168.1.20&port=8765&fp=<sha256 hex>&code=<code>`.
 
 ## Training a better model
