@@ -2,7 +2,7 @@
 
 Local-first, open-source AI assistant for developers (Linux first).
 
-Status: early development (v0.19). Everything runs on your machine: no cloud services, no telemetry.
+Status: early development. Everything runs on your machine: no cloud services, no telemetry.
 
 ## Quick start
 
@@ -152,6 +152,10 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 ### Plain requests skip the model
 
 Requests that are exactly one tool call (`git status`, `what branch am I on`, `git diff`, `last 5 commits`, `ls`, `what files are in src`, `read notes.txt`, `my reminders`, `remind me to call mom tomorrow at 9am`) are answered without asking the model: about 0.7 s on a laptop, and they work when no model server is running. The whole request has to match, so anything with extra words ("read README and summarize it") still goes to the model. Nothing is skipped on the safety side: the request is played through the normal agent loop, so the same permission check, path rules, approval question and action log apply. You see `(answered directly, no model needed)`. `dumbledore code` never uses it, and `DUMBLEDORE_FAST_PATHS=false` turns it off.
+
+### Project overviews
+
+For "what does this project do", "give me an overview" or "explain this repository", Dumbledore reads the start of the README and of the project file (`pyproject.toml`, `package.json`, ...) before the model's first turn; without a README it lists the folder and maps the code. Only the model's summary is left to the model, and the reads go through the same path rules and action log as always. With two models configured the main one answers. `DUMBLEDORE_FAST_PATHS=false` turns this off too.
 
 ### Constrained output
 
