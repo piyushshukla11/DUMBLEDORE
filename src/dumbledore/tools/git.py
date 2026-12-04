@@ -200,7 +200,11 @@ class GitStatusTool(Tool[_RepoArgs]):
             out = await run_git(["status", "--short", "--branch", "--", "."], repo)
         except (PathAccessError, GitError) as exc:
             return ToolResult(ok=False, error=str(exc))
-        return ToolResult(ok=True, output=redact_secrets(out) or "Clean.")
+        # With nothing to list git prints only the branch line, which a small model
+        # cannot tell apart from an answer it did not get.
+        if all(line.startswith("## ") for line in out.splitlines()):
+            out += "Working tree clean: no uncommitted changes in this folder.\n"
+        return ToolResult(ok=True, output=redact_secrets(out))
 
 
 class GitDiffArgs(BaseModel):
@@ -244,7 +248,12 @@ class GitDiffTool(Tool[GitDiffArgs]):
         except (PathAccessError, GitError) as exc:
             return ToolResult(ok=False, error=str(exc))
         text = redact_secrets(_visible_diff(diff))
-        return ToolResult(ok=True, output=text or "No changes.")
+        empty = (
+            "No staged changes."
+            if args.staged
+            else "No unstaged changes. (staged=true shows changes already added.)"
+        )
+        return ToolResult(ok=True, output=text or empty)
 
 
 class GitLogArgs(BaseModel):

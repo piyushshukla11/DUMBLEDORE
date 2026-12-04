@@ -107,7 +107,10 @@ def validate_path(raw_path: str | Path, allowed_roots: Sequence[Path]) -> Path:
 
     resolved_roots = [expand_user(root).resolve() for root in allowed_roots]
     if not any(resolved.is_relative_to(root) for root in resolved_roots):
-        raise PathAccessError(f"Path is outside allowed folders: {resolved}")
+        raise PathAccessError(
+            f"Path is outside allowed folders: {resolved}. For something in the "
+            'current folder, use a relative path such as "." or "notes.txt".'
+        )
 
     if _matches_deny_list(expanded) or _matches_deny_list(resolved):
         raise PathAccessError(f"Access denied to sensitive path: {resolved}")
