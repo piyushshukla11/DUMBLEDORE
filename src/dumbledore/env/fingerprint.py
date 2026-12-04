@@ -27,6 +27,7 @@ _CACHE_TTL_SECONDS = 60.0
 
 _cached_render: str | None = None
 _cached_at: float = 0.0
+_cached_cwd: str = ""
 
 
 class EnvironmentFingerprint(BaseModel):
@@ -148,11 +149,13 @@ def clear_cache() -> None:
 
 
 def render(*, use_cache: bool = True) -> str:
-    global _cached_render, _cached_at
+    global _cached_render, _cached_at, _cached_cwd
     now = time.monotonic()
+    cwd = os.getcwd()
     if (
         use_cache
         and _cached_render is not None
+        and _cached_cwd == cwd
         and (now - _cached_at) < _CACHE_TTL_SECONDS
     ):
         return _cached_render
@@ -161,4 +164,5 @@ def render(*, use_cache: bool = True) -> str:
     if use_cache:
         _cached_render = text
         _cached_at = now
+        _cached_cwd = cwd
     return text
