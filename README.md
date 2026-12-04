@@ -163,6 +163,10 @@ For "what does this project do", "give me an overview" or "explain this reposito
 
 A model server drops what does not fit its window without saying so; the model then answers as if a tool had returned nothing. Before each request Dumbledore shortens tool output to fit `context_window` (older results first, then the newest, keeping its start and end and saying how much was left out). The instructions, your question and the model's own steps are never changed, and the full output is still in the action log. Raise `context_window` if your server has a larger window (Ollama's default is 4096; `dumbledore model serve` uses 8192).
 
+### A check after edits
+
+After `write_file` or `apply_patch`, Python, JSON and TOML files are parsed (never run). If the change broke a file, the tool result says what and where, so the model can fix it while it still has the context. A file that was already broken is not reported again.
+
 ### Constrained output
 
 With `constrain_tools` on (the default), Dumbledore sends the model server a JSON schema that lists every real tool with its own argument shape, so a step can only name a tool that exists with arguments that fit it. If a server cannot use the schema it falls back to the plain one automatically. The result is still validated in code, so this helps the model; it is not what enforces safety.

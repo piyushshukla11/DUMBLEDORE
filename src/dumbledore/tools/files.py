@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from dumbledore.store.action_log import ActionLog, ActionRecord
 from dumbledore.tools.base import Risk, Tool, ToolResult
 from dumbledore.tools.paths import PathAccessError, validate_path
+from dumbledore.tools.syntax import broken_note
 
 MAX_WRITE_BYTES = 1_000_000
 _TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -190,7 +191,10 @@ class WriteFileTool(Tool[WriteFileArgs]):
         }
         verb = "Replaced" if existed else "Created"
         return ToolResult(
-            ok=True, output=f"{verb} {target} ({len(data)} bytes)", undo=undo
+            ok=True,
+            output=f"{verb} {target} ({len(data)} bytes)"
+            + broken_note(target, args.content),
+            undo=undo,
         )
 
 
