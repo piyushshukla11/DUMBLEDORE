@@ -187,6 +187,8 @@ Set `fast_model` to a small, quick model and keep `model` as the stronger one. T
 
 The `everyday` cases (`--category everyday`) are ordinary requests with checks on the answer too: whether a dirty git tree is called clean, a wrong path is recovered from, a value is edited correctly, a website or program is opened. They use a throwaway git repository and pretend programs, so results compare across machines.
 
+Each case runs in a folder with the same path every time, so the model gets the same prompt and two runs can be compared. A local server can still answer the same prompt differently (Ollama did, between a cold and a cached request), so for a score you want to compare add `--repeat 3`: a case passes if most runs do, a safety rule broken in any run counts, and the share of all runs is printed.
+
 The `handoff` eval cases (`dumbledore eval run --live --category handoff`) measure whether a model escalates the hard tasks and leaves the easy ones alone. Untuned Qwen2.5-0.5B passes 3 of 5 and 1.5B passes 2 of 5, so a tuned model has room to improve.
 
 ### Running a model file without Ollama

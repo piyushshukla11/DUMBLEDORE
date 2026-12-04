@@ -1987,6 +1987,14 @@ def eval_run(
         str | None,
         typer.Option(help="With --live, try this model instead of the configured one."),
     ] = None,
+    repeat: Annotated[
+        int,
+        typer.Option(
+            min=1,
+            max=20,
+            help="Run each case this many times; it passes if most runs do.",
+        ),
+    ] = 1,
 ) -> None:
     """Run the cases in a throwaway folder. Nothing outside it is touched.
 
@@ -2014,9 +2022,11 @@ def eval_run(
         from dumbledore.evals.runner import run_cases
 
         if not live:
-            return await run_cases(cases)
+            return await run_cases(cases, repeat=repeat)
         async with _make_client(settings) as client:
-            return await run_cases(cases, client, constrain=settings.constrain_tools)
+            return await run_cases(
+                cases, client, constrain=settings.constrain_tools, repeat=repeat
+            )
 
     try:
         results = _run(go())
