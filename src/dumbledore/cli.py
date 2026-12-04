@@ -259,6 +259,20 @@ async def _run_ask(
             return await _ask_with_client(
                 settings, question, console, FastPathLLM(direct), max_steps=3
             )
+        from dumbledore.agent.overview import PrimedClient, overview_steps
+
+        steps = overview_steps(question, Path.cwd())
+        if steps:
+            # Reading and summing up is the main model's job, not the fast one's.
+            async with _make_client(settings) as client:
+                return await _ask_with_client(
+                    settings,
+                    question,
+                    console,
+                    PrimedClient(client, steps),
+                    max_steps=max_steps,
+                    stream=stream,
+                )
     if not settings.fast_model:
         async with _make_client(settings) as client:
             return await _ask_with_client(
@@ -1402,7 +1416,11 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
     def handler(text: str) -> str:
         console.print(f"You said: {text}", markup=False)
         direct = None
+        steps = None
         if settings.fast_paths:
+            from dumbledore.agent.overview import PrimedClient, overview_steps
+
+            steps = overview_steps(text, Path.cwd())
             from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
             from dumbledore.tools.apps import installed_apps, spoken_names
 
@@ -1423,7 +1441,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
                     settings,
                     text,
                     console,
-                    client,
+                    PrimedClient(client, steps) if steps else client,
                     voice=True,
                     allow_actions=allow_actions,
                 )
