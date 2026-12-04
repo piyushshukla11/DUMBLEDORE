@@ -7,6 +7,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dumbledore.extras import missing_packages
+
 CERT_DAYS = 365
 RENEW_BEFORE_DAYS = 30
 
@@ -29,9 +31,7 @@ def _import():
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.x509.oid import NameOID
     except ImportError as exc:
-        raise TlsError(
-            'The phone link needs extra packages: pip install "dumbledore[phone]"'
-        ) from exc
+        raise TlsError(missing_packages("phone")) from exc
     return x509, hashes, serialization, ec, NameOID
 
 

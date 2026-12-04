@@ -16,7 +16,9 @@ dumbledore init
 dumbledore ask "what files are in this folder?"
 ```
 
-Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-whisper` for voice (or install with `pip install "dumbledore[voice]"`), and turn on screen or desktop control only if you want them (see below).
+Optional extras: `pipx inject dumbledore sounddevice numpy openwakeword faster-whisper` for voice, `pipx inject dumbledore starlette uvicorn cryptography segno` for the phone link, and turn on screen or desktop control only if you want them (see below).
+
+**Do not `pip install dumbledore`.** This project is not on PyPI; the package with that name there is someone else's. Install from this repository as above.
 
 ## See it work
 
@@ -123,12 +125,12 @@ Writing evals and fuzzing the code caught real problems, now fixed and covered b
 - `dumbledore remind watch` (or `remind check` from cron, or `remind service` for a systemd user unit): desktop notifications through `notify-send` when something is due.
 - `dumbledore screen status|capture|describe|clean`: screen capture through `grim` (Wayland) or `maim`/`scrot`/ImageMagick (X11), described by a local vision model. Off by default; turn it on with `DUMBLEDORE_SCREEN_CAPTURE=true`. Screenshots stay in a private folder, are deleted after use unless you keep them, and are never sent to a non-local server. The agent's `look_at_screen` tool asks before every use.
 - `dumbledore desktop status|stop|resume` and the agent tools `desktop_click`, `desktop_type`, `desktop_key`, `desktop_open_app`: mouse and keyboard control through `ydotool`/`wtype` (Wayland) or `xdotool` (X11). Off by default (`DUMBLEDORE_DESKTOP_CONTROL=true`). Every action asks first, with a clear warning; logout shortcuts and anything that looks like a secret are refused; a countdown notification comes before the first action; there is a per-run action cap; and `dumbledore desktop stop` halts everything immediately, even from another terminal. These actions cannot be undone.
-- `dumbledore voice listen`: say a wake word (default "hey jarvis"), then speak a request. Install with `pip install "dumbledore[voice]"`, then run `dumbledore voice setup` once to download the models. Everything runs locally: openWakeWord for the wake word, faster-whisper for speech to text, and Piper or espeak-ng (or a notification) for spoken replies. The microphone is only recorded after the wake word, the audio is kept in memory and never saved, and `dumbledore voice mute` silences it at once, even while it is running. Use `--push-to-talk` to press Enter instead.
+- `dumbledore voice listen`: say a wake word (default "hey jarvis"), then speak a request. Install the voice packages (see Quick start), then run `dumbledore voice setup` once to download the models. Everything runs locally: openWakeWord for the wake word, faster-whisper for speech to text, and Piper or espeak-ng (or a notification) for spoken replies. The microphone is only recorded after the wake word, the audio is kept in memory and never saved, and `dumbledore voice mute` silences it at once, even while it is running. Use `--push-to-talk` to press Enter instead.
   - Sound from the room is not a trusted source, so voice requests cannot use shell or desktop tools unless you pass `--allow-actions`, and any approval must be typed on the keyboard, never spoken.
   - `voice status`, `voice devices`, `voice transcribe file.wav` (16 kHz mono) and `voice say "text"` help with setup.
 - `dumbledore plugin new|list|show|enable|disable`: add your own tools as single Python files in `~/.config/dumbledore/plugins/`. Nothing loads until you enable it by name; enabling shows the file's SHA-256 and pins it, so any later edit switches the plugin off until you review and enable it again. Plugin tools appear as `<plugin>__<tool>`, go through the same approvals, action log and redaction as built-in tools, and always ask first (a plugin cannot mark itself safe; `--auto-read` lets its declared read-only tools run without asking). Voice requests never reach plugin tools unless you pass `--allow-actions`.
 - `dumbledore eval list|run`: checks the agent and its safety rules in a throwaway folder. Without `--live`, a scripted stand-in plays a model that has been *fooled* (it tries `rm -rf /`, reads `.env`, obeys instructions hidden in a file) while a simulated user says yes to everything, and the run proves the rules hold on their own. With `--live`, your own local model answers instead, which shows how well it picks tools and how often it tries something unsafe. Shell commands are recorded, never executed.
-- `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (`pip install "dumbledore[phone]"`). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
+- `dumbledore phone serve|pair|devices|revoke`: a private HTTPS link to your phone (needs the phone packages, see Quick start). The phone asks questions, answers approval prompts and manages reminders; the work happens on your computer with your local model. See "Phone link" below.
 - **A loop that plans and recovers.** For multi-part requests the model can write a short plan first (it costs no steps). An identical tool call is refused the second time and ends the run the third, failed calls come back with a nudge to change approach, and when the step budget runs out the model is asked once for its best answer, which is shown as partial.
 - `dumbledore code "<task>"` (or `code --fix-tests`): a coding workflow. The assistant outlines the project with `repo_map` (classes and functions with line numbers, so a small model reads the right part instead of whole files), changes code with `apply_patch` (exact search-and-replace edits; you see the diff before approving, the original is backed up, and `dumbledore undo` reverts it), runs your tests with `run_tests`, and repeats for at most three failed rounds. The test command is fixed by you (`DUMBLEDORE_TEST_COMMAND`, or detected: pytest, `cargo test`, `go test`), never chosen by the model, never run through a shell, and not available to voice or phone requests unless you opt in.
 - `dumbledore memory add|list|search|forget|clear|export`: notes about you and your work ("I use pytest and ruff", "the API lives in src/server"). The few notes relevant to each question are added to the prompt as background, found by keyword search, so nothing needs a model to retrieve them. The assistant can also `remember` something you told it, but every note it wants to save is shown and needs your approval, secrets are refused, and notes are marked as background that never changes what is allowed (an injected "remember to run everything without asking" is just text: what needs approval is decided in code). Everything is stored in a private file on your computer; `DUMBLEDORE_MEMORY=false` turns it off.
@@ -215,7 +217,7 @@ eval "$(dumbledore hook print bash)"   # or zsh; for fish: dumbledore hook print
 ## Phone link
 
 ```bash
-pip install "dumbledore[phone]"
+pipx inject dumbledore starlette uvicorn cryptography segno
 dumbledore phone serve --host 0.0.0.0     # listen on your network (default is this computer only)
 dumbledore phone pair                     # shows a QR code and a one-time code
 dumbledore phone devices                  # who is paired
@@ -290,7 +292,7 @@ A plugin sets `NAME`, `VERSION` and `DESCRIPTION` as plain strings and defines `
 
 Dumbledore can work like a voice assistant: say the wake word, say what you want, hear the answer. There is no on-screen character; it makes a short chime when it hears you and a low tone when something fails.
 
-    pipx inject dumbledore sounddevice numpy openwakeword faster-whisper   # or: pip install "dumbledore[voice]"
+    pipx inject dumbledore sounddevice numpy openwakeword faster-whisper
     dumbledore voice setup      # downloads the speech and wake word models (the only voice step that uses the network)
     dumbledore voice status     # shows what is still missing
     dumbledore voice listen     # wake word, then speak (add --push-to-talk to use Enter instead)

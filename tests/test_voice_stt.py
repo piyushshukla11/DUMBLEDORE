@@ -87,9 +87,9 @@ def test_missing_extra_is_explained(monkeypatch) -> None:
     monkeypatch.setattr(builtins, "__import__", fake)
     monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)
     pytest.importorskip("numpy")
-    with pytest.raises(AudioError, match=r"dumbledore\[voice\]"):
+    with pytest.raises(AudioError, match="-m pip install sounddevice"):
         WhisperTranscriber().transcribe(tone(1000))
-    with pytest.raises(AudioError, match=r"dumbledore\[voice\]"):
+    with pytest.raises(AudioError, match="-m pip install sounddevice"):
         download_whisper_model("base.en")
 
 

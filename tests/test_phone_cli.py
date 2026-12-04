@@ -125,7 +125,7 @@ def test_missing_extra_is_explained(env: Path, monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "dumbledore.phone.server", None)
     monkeypatch.delattr(dumbledore.phone, "server")
     res = runner.invoke(app, ["phone", "devices"])
-    assert res.exit_code == 1 and "dumbledore[phone]" in res.stdout
+    assert res.exit_code == 1 and "-m pip install starlette uvicorn" in res.stdout
 
 
 def fake_ollama(monkeypatch, replies: list[dict], prompts: list[str]) -> None:

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dumbledore.config import Settings
+from dumbledore.extras import install_command
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 
@@ -214,7 +215,7 @@ def check_extras(
                 "Voice (optional)",
                 WARN,
                 "not installed: " + ", ".join(missing),
-                'pip install "dumbledore[voice]"',
+                install_command("voice"),
             )
         )
     else:

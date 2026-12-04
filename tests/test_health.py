@@ -87,7 +87,7 @@ def test_extras_report_missing_backends(tmp_path: Path, monkeypatch) -> None:
     assert check_extras(settings(tmp_path), {})[-1].status == OK
     monkeypatch.setattr(health.importlib.util, "find_spec", lambda n: None)
     voice = check_extras(settings(tmp_path), {})[-1]
-    assert voice.status == WARN and "dumbledore[voice]" in voice.hint
+    assert voice.status == WARN and "-m pip install sounddevice" in voice.hint
 
 
 def test_local_checks_and_worst(tmp_path: Path) -> None:
