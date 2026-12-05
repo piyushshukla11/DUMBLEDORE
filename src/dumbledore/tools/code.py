@@ -23,6 +23,7 @@ from dumbledore.tools.files import (
     _write_temp,
 )
 from dumbledore.tools.paths import PathAccessError, is_sensitive_path, validate_path
+from dumbledore.tools.syntax import broken_note
 
 MAX_MAP_FILES = 1500
 MAX_MAP_CHARS = 30_000
@@ -298,7 +299,8 @@ class ApplyPatchTool(Tool[ApplyPatchArgs]):
         added = after.count("\n") - before.count("\n")
         return ToolResult(
             ok=True,
-            output=f"Patched {target} ({len(args.edits)} edit(s), {added:+d} lines)",
+            output=f"Patched {target} ({len(args.edits)} edit(s), {added:+d} lines)"
+            + broken_note(target, after, before),
             undo=undo,
         )
 
