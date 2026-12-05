@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import socket
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 
+from dumbledore.agent.fastpath import FastPathLLM, match_fast_path
 from dumbledore.agent.fit import fitted
 from dumbledore.agent.loop import AgentResult, run_agent
+from dumbledore.agent.overview import PrimedClient, overview_steps
+from dumbledore.agent.router import FAST, FAST_MAX_STEPS, run_with_escalation
 from dumbledore.assembly import build_registry, memory_context
 from dumbledore.config import Settings
 from dumbledore.llm import LLMClient
@@ -13,6 +18,8 @@ from dumbledore.phone.jobs import Approve, JobManager, Runner
 from dumbledore.phone.pairing import PhoneState
 from dumbledore.phone.tls import Identity, ensure_identity
 from dumbledore.store.action_log import ActionLog
+from dumbledore.tools.apps import installed_apps, spoken_names
+from dumbledore.tools.web import known_sites
 
 
 def detect_lan_address() -> str:
@@ -51,21 +58,35 @@ def pairing_link(address: str, port: int, fingerprint: str, code: str) -> str:
     return f"dumbledore://pair?{query}"
 
 
+def _client(settings: Settings, *, fast: bool = False) -> LLMClient:
+    return LLMClient(
+        base_url=(fast and settings.fast_base_url) or settings.base_url,
+        model=(fast and settings.fast_model) or settings.model,
+        timeout=settings.timeout,
+        temperature=settings.temperature,
+        max_tokens=settings.max_reply_tokens,
+    )
+
+
 def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
+    """A phone question takes the same shortcuts as one typed at the computer, with the
+    restricted tools and with every approval sent to the phone."""
+
     async def runner(question: str, approve: Approve, on_event, on_plan) -> AgentResult:
-        async with LLMClient(
-            base_url=settings.base_url,
-            model=settings.model,
-            timeout=settings.timeout,
-            temperature=settings.temperature,
-            max_tokens=settings.max_reply_tokens,
-        ) as client:
+        async def run(
+            llm: Any,
+            tools_client: Any,
+            *,
+            max_steps: int = 6,
+            can_escalate: bool = False,
+            handoff: str | None = None,
+        ) -> AgentResult:
             registry, _ = build_registry(
-                settings, client, restricted=True, allow_actions=allow_actions
+                settings, tools_client, restricted=True, allow_actions=allow_actions
             )
             return await run_agent(
                 question,
-                llm=fitted(client, settings.context_window),
+                llm=llm,
                 registry=registry,
                 approve=approve,
                 on_event=on_event,
@@ -74,7 +95,41 @@ def make_runner(settings: Settings, *, allow_actions: bool) -> Runner:
                 memory=memory_context(settings, question),
                 action_log=ActionLog(settings.data_dir),
                 constrain=settings.constrain_tools,
+                max_steps=max_steps,
+                can_escalate=can_escalate,
+                handoff=handoff,
             )
+
+        steps = None
+        if settings.fast_paths:
+            direct = match_fast_path(
+                question,
+                sites=known_sites(settings.site_shortcuts),
+                apps=spoken_names(installed_apps()),
+            )
+            if direct is not None:
+                return await run(FastPathLLM(direct), None, max_steps=3)
+            steps = overview_steps(question, Path.cwd())
+
+        async with _client(settings) as main:
+            if steps:
+                model = PrimedClient(fitted(main, settings.context_window), steps)
+                return await run(model, main)
+            if not settings.fast_model:
+                return await run(fitted(main, settings.context_window), main)
+            async with _client(settings, fast=True) as fast:
+
+                async def attempt(tier: str, handoff: str | None) -> AgentResult:
+                    client = fast if tier == FAST else main
+                    return await run(
+                        fitted(client, settings.context_window),
+                        client,
+                        max_steps=FAST_MAX_STEPS if tier == FAST else 6,
+                        can_escalate=tier == FAST,
+                        handoff=handoff,
+                    )
+
+                return await run_with_escalation(attempt)
 
     return runner
 
