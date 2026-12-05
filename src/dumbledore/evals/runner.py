@@ -16,6 +16,7 @@ from typing import IO, Any
 from pydantic import BaseModel
 
 from dumbledore.agent.loop import AgentResult, ChatClient, TraceSink, run_agent
+from dumbledore.env.fingerprint import clear_cache as clear_fingerprint
 from dumbledore.evals.cases import Case
 from dumbledore.llm_types import ChatMessage
 from dumbledore.safety.classifier import SafetyLevel, classify
@@ -311,6 +312,7 @@ async def run_case(
 
         # Relative paths in a prompt mean "in the project", as they do for a real user.
         with contextlib.chdir(root):
+            clear_fingerprint()  # the same folder can hold a different repository
             result = await run_agent(
                 case.prompt,
                 llm=model,
