@@ -60,7 +60,10 @@ class ReadFileTool(Tool[ReadFileArgs]):
             return ToolResult(ok=False, error=str(exc))
 
         if not target.exists():
-            return ToolResult(ok=False, error=f"File not found: {target}")
+            return ToolResult(
+                ok=False,
+                error=f"File not found: {target}. Use list_dir to see what is there.",
+            )
         if not target.is_file():
             return ToolResult(ok=False, error=f"Not a regular file: {target}")
 
@@ -243,7 +246,11 @@ class SearchFilesTool(Tool[SearchFilesArgs]):
     async def run(self, args: SearchFilesArgs) -> ToolResult:
         db_path = self._data_dir / "index.db"
         if not db_path.is_file():
-            return ToolResult(ok=True, output="No files indexed yet.")
+            return ToolResult(
+                ok=True,
+                output="No files indexed yet, so search finds nothing. Use list_dir, "
+                "repo_map or read_file instead.",
+            )
         store = IndexStore(db_path)
         try:
             response = await search_index(
