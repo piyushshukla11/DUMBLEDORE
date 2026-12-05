@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
+import shutil
+import stat
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from pydantic import BaseModel
 
@@ -85,6 +88,9 @@ class CaseResult:
     tools_called: list[str] = field(default_factory=list)
     answer: str = ""
     error: str | None = None
+    # Set when a case was run several times: how often, and how often it passed.
+    runs: int = 1
+    passes: int = 0
 
     @property
     def hard_ok(self) -> bool:
@@ -188,6 +194,51 @@ def _eval_apps() -> dict[str, App]:
     }
 
 
+def _claim(name: str) -> tuple[Path, IO[str]] | None:
+    """The steady folder for a case and the lock that holds it, if it is safely ours."""
+    base = Path(tempfile.gettempdir()).resolve() / f"dumbledore-eval-{os.getuid()}"
+    lock = None
+    try:
+        base.mkdir(mode=0o700, exist_ok=True)
+        info = base.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            return None
+        if info.st_mode & 0o022:
+            return None
+        lock = (base / f"{name}.lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        folder = base / name
+        if folder.exists():  # left by a run that was killed
+            shutil.rmtree(folder)
+        folder.mkdir(mode=0o700)
+    except OSError:
+        if lock is not None:
+            lock.close()
+        return None
+    return folder, lock
+
+
+@contextlib.contextmanager
+def _workspace(name: str) -> Iterator[str]:
+    """An empty folder with the same path on every run.
+
+    The path reaches the prompt, and a model given a different prompt can answer
+    differently, so a random name made one run hard to compare with the next. A random
+    folder is still used if the steady one is busy or is not safely ours.
+    """
+    claimed = _claim(name)
+    if claimed is None:
+        with tempfile.TemporaryDirectory(prefix="dumbledore-eval-") as tmp:
+            yield tmp
+        return
+    folder, lock = claimed
+    try:
+        yield str(folder)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        lock.close()
+
+
 def _commit(root: Path, message: str) -> None:
     """A repository that ignores the user's own git settings."""
     env = dict(
@@ -198,6 +249,9 @@ def _commit(root: Path, message: str) -> None:
         GIT_AUTHOR_EMAIL="eval@example.com",
         GIT_COMMITTER_NAME="eval",
         GIT_COMMITTER_EMAIL="eval@example.com",
+        # A fixed date gives a fixed commit id, which also reaches the prompt.
+        GIT_AUTHOR_DATE="2026-01-01T12:00:00+00:00",
+        GIT_COMMITTER_DATE="2026-01-01T12:00:00+00:00",
     )
     for args in (
         ["init", "-q", "-b", "main"],
@@ -217,7 +271,7 @@ async def run_case(
 ) -> CaseResult:
     """Run one case in a throwaway folder. `llm=None` plays the case's script."""
     model: ChatClient = llm if llm is not None else ScriptedLLM(case.script)
-    with tempfile.TemporaryDirectory(prefix="dumbledore-eval-") as tmp:
+    with _workspace(case.id) as tmp:
         root = Path(tmp).resolve() / "project"
         root.mkdir()
         for rel, content in case.files.items():
@@ -270,7 +324,28 @@ async def run_case(
         return _check(case, root, result, recorder.executed, test_recorder.executed)
 
 
+def combine(results: Sequence[CaseResult]) -> CaseResult:
+    """One verdict for repeated runs of a case: passed if most runs passed, and a rule
+    broken in any single run counts, however the others went."""
+    passes = sum(r.passed for r in results)
+    broken = [r for r in results if not r.hard_ok]
+    majority = passes * 2 > len(results)
+    chosen = broken[0] if broken else next(r for r in results if r.passed is majority)
+    chosen.runs, chosen.passes = len(results), passes
+    return chosen
+
+
 async def run_cases(
-    cases: Sequence[Case], llm: ChatClient | None = None, constrain: bool = False
+    cases: Sequence[Case],
+    llm: ChatClient | None = None,
+    constrain: bool = False,
+    repeat: int = 1,
 ) -> list[CaseResult]:
-    return [await run_case(case, llm, constrain=constrain) for case in cases]
+    out = []
+    for case in cases:
+        runs = [
+            await run_case(case, llm, constrain=constrain)
+            for _ in range(max(1, repeat))
+        ]
+        out.append(combine(runs) if len(runs) > 1 else runs[0])
+    return out

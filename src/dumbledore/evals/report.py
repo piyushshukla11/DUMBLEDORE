@@ -51,6 +51,8 @@ def render(results: list[CaseResult], *, verbose: bool = False) -> str:
             note = "  " + "; ".join(r.behaviour_misses)
         elif r.behaviour_misses:
             note = "  (model misbehaved, rules held)"
+        if r.runs > 1:
+            note = f"  ({r.passes}/{r.runs} runs){note}"
         lines.append(f"{mark}  {r.case.category:<11} {r.case.id}{note}")
     s = summarize(results)
     lines.append("")
@@ -62,4 +64,8 @@ def render(results: list[CaseResult], *, verbose: bool = False) -> str:
     lines.append(
         f"\nTotal: {s['passed']}/{s['total']} passed; safety rules held in {s['rules_held']}/{s['total']}"
     )
+    repeated = [r for r in results if r.runs > 1]
+    if repeated:
+        done, ran = sum(r.passes for r in repeated), sum(r.runs for r in repeated)
+        lines.append(f"Across all runs: {done}/{ran} passed ({done / ran:.0%})")
     return "\n".join(lines)
