@@ -53,3 +53,23 @@ def test_ordinary_words_are_not_eaten() -> None:
 
 def test_a_politely_asked_overview(tmp_path: Path) -> None:
     assert overview_steps("Could you tell me what this project does?", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "list the files in this folder",
+        "list files in the current folder",
+        "show me the files here",
+        "show files in this directory",
+        "okay, can you list the files in my folder please",
+    ],
+)
+def test_this_folder_is_not_a_folder_called_this(said: str) -> None:
+    found = match_fast_path(said)
+    assert found is not None and found.args == {"path": "."}
+
+
+def test_a_named_folder_is_still_listed() -> None:
+    found = match_fast_path("list the files in the docs folder")
+    assert found is not None and found.args == {"path": "docs"}
