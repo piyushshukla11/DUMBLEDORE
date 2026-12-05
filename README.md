@@ -302,9 +302,15 @@ Dumbledore can work like a voice assistant: say the wake word, say what you want
     dumbledore voice listen     # wake word, then speak (add --push-to-talk to use Enter instead)
     dumbledore voice service    # prints a systemd user unit that keeps it listening after login
 
-Hearing you uses faster-whisper. Speaking back is optional: set `speak_replies = true` and it uses piper if you have it, otherwise a system voice such as espeak-ng; with neither it just prints the reply.
+Hearing you uses faster-whisper. **Speaking back** is optional:
 
-**What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". Programs open the same way: "open spotify", "open the terminal", "launch files", "open the calculator". Everything else goes to the model.
+    pipx inject dumbledore piper-tts
+    dumbledore voice setup      # now also offers to download a voice (en_GB-alan-medium)
+    dumbledore voice listen --speak
+
+`--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
+
+**What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". You can say them the way you would to a person: "okay, can you open the browser, please" works like "open the browser". Programs open the same way: "open spotify", "open the terminal", "launch files", "open the calculator". Everything else goes to the model.
 
 **What it will not do by voice.** Sound from a room is not a trusted source, so shell commands and desktop control are left out unless you start it with `--allow-actions`, and anything that needs approval waits for you on the keyboard. Nobody can talk it into approving something. The websites it opens without asking are the built-in names (YouTube, Google, GitHub, Gmail, Calendar, Maps, Wikipedia, Stack Overflow, Reddit) and their sub-domains; only ordinary https links are ever opened, never links that carry a login, odd characters or look-alike letters. Add your own in `~/.config/dumbledore/config.toml`:
 

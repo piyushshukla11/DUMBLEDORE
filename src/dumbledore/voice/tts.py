@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Protocol
 
 from dumbledore.reminders.notify import send_notification
 from dumbledore.safety.redaction import redact_secrets
+from dumbledore.voice.audio import AudioError
 
 MAX_SPOKEN_CHARS = 600
 SPEAK_TIMEOUT = 60.0
@@ -103,13 +105,50 @@ class NotifySpeaker:
         return bool(clean) and self._notify("Dumbledore", clean)
 
 
+# A calm British voice, fetched only by `dumbledore voice setup`.
+DEFAULT_VOICE = "en_GB-alan-medium"
+VOICES_FOLDER = "voices"
+
+
+def find_piper(which: Callable[[str], str | None] = shutil.which) -> str | None:
+    """Piper on the PATH, or beside this Python (where `pipx inject` puts it)."""
+    found = which("piper")
+    if found:
+        return found
+    beside = Path(sys.executable).with_name("piper")
+    return str(beside) if which(str(beside)) else None
+
+
+def downloaded_voice(data_dir: Path) -> Path | None:
+    return next(iter(sorted((Path(data_dir) / VOICES_FOLDER).glob("*.onnx"))), None)
+
+
+def download_voice(
+    data_dir: Path, name: str = DEFAULT_VOICE, runner: Runner = subprocess.run
+) -> Path:
+    """Fetch a Piper voice. Only runs on explicit request."""
+    folder = Path(data_dir) / VOICES_FOLDER
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    command = [sys.executable, "-m", "piper.download_voices", name]
+    done = runner([*command, "--download-dir", str(folder)], check=False)
+    target = folder / f"{name}.onnx"
+    if done.returncode != 0 or not target.is_file():
+        raise AudioError(f"Could not download the voice {name!r}.")
+    return target
+
+
 def choose_speaker(
     piper_model: Path | None = None,
     which: Callable[[str], str | None] = shutil.which,
     runner: Runner = subprocess.run,
+    data_dir: Path | None = None,
 ) -> tuple[Speaker, str]:
-    if piper_model is not None and which("piper") and Path(piper_model).is_file():
-        return PiperSpeaker(piper_model, which=which, runner=runner), "piper"
+    if piper_model is None and data_dir is not None:
+        piper_model = downloaded_voice(data_dir)
+    piper = find_piper(which)
+    if piper and piper_model is not None and Path(piper_model).is_file():
+        speaker = PiperSpeaker(piper_model, piper, which=which, runner=runner)
+        return speaker, "piper"
     for exe in ("espeak-ng", "espeak"):
         if which(exe):
             return EspeakSpeaker(exe, runner), exe

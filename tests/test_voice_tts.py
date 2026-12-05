@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
+from dumbledore.voice.audio import AudioError
 from dumbledore.voice.tts import (
     EspeakSpeaker,
     NotifySpeaker,
     PiperSpeaker,
     choose_speaker,
+    download_voice,
+    find_piper,
     speakable,
 )
 
@@ -96,3 +102,25 @@ def test_choose_speaker_order(tmp_path: Path) -> None:
     assert name == "notification" and isinstance(sp, NotifySpeaker)
     # a configured model that does not exist falls back instead of failing
     assert choose_speaker(tmp_path / "missing.onnx", allbin)[1] == "espeak-ng"
+
+
+def test_a_downloaded_voice_is_used_without_settings(tmp_path: Path) -> None:
+    (tmp_path / "voices").mkdir()
+    model = tmp_path / "voices" / "en.onnx"
+    model.write_bytes(b"x")
+    everything = lambda name: f"/bin/{name}"
+    assert choose_speaker(None, everything, data_dir=tmp_path)[1] == "piper"
+
+
+def test_piper_beside_this_python_is_found() -> None:
+    beside = str(Path(sys.executable).with_name("piper"))
+    assert find_piper(lambda n: n if n == beside else None) == beside
+    assert find_piper(lambda n: None) is None
+
+
+def test_a_failed_voice_download_is_reported(tmp_path: Path) -> None:
+    def fail(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1)
+
+    with pytest.raises(AudioError, match="Could not download"):
+        download_voice(tmp_path, runner=fail)

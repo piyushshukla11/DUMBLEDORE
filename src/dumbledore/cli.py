@@ -77,7 +77,12 @@ from dumbledore.voice.session import (
     typed_confirm,
 )
 from dumbledore.voice.stt import WhisperTranscriber, download_whisper_model
-from dumbledore.voice.tts import choose_speaker
+from dumbledore.voice.tts import (
+    DEFAULT_VOICE,
+    choose_speaker,
+    download_voice,
+    downloaded_voice,
+)
 from dumbledore.voice.wake import OpenWakeWordDetector, download_wake_models
 
 
@@ -1289,7 +1294,7 @@ def voice_status() -> None:
         ]
         if not _extra_installed(mod)
     ]
-    _, speaker = choose_speaker(settings.piper_model)
+    _, speaker = choose_speaker(settings.piper_model, data_dir=settings.data_dir)
     lines = [
         (
             f"Wake word: custom model {settings.wake_model} (threshold {settings.wake_threshold})"
@@ -1345,10 +1350,34 @@ def voice_setup(
     except AudioError as exc:
         console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
+    _offer_voice(settings, console, yes)
+
+
+def _offer_voice(settings: Settings, console: Console, yes: bool) -> None:
+    """A speaking voice, so replies can be heard. Optional."""
+    if settings.piper_model or downloaded_voice(settings.data_dir):
+        console.print(
+            "A voice is set up. Use `dumbledore voice listen --speak`.", markup=False
+        )
+        return
+    if not _extra_installed("piper"):
+        console.print(
+            "For spoken replies, install the Piper speech engine and run setup again:\n"
+            + install_command("speech"),
+            markup=False,
+            soft_wrap=True,
+        )
+        return
+    question = f"Also download the voice {DEFAULT_VOICE!r} (about 60 MB)?"
+    if not yes and not typer.confirm(question, default=False):
+        return
+    try:
+        download_voice(settings.data_dir)
+    except AudioError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from None
     console.print(
-        "For spoken replies, install piper and a voice, then set DUMBLEDORE_PIPER_MODEL "
-        "to the .onnx voice file. Without it, espeak-ng or notifications are used.",
-        markup=False,
+        "Voice downloaded. Use `dumbledore voice listen --speak`.", markup=False
     )
 
 
@@ -1372,7 +1401,8 @@ def voice_transcribe(
 def voice_say(text: Annotated[str, typer.Argument()]) -> None:
     """Speak a sentence with the configured voice."""
     console = Console()
-    speaker, name = choose_speaker(load_settings().piper_model)
+    settings = load_settings()
+    speaker, name = choose_speaker(settings.piper_model, data_dir=settings.data_dir)
     if not speaker.speak(text):
         console.print(f"Could not speak with {name}.", markup=False)
         raise typer.Exit(code=1)
@@ -1517,13 +1547,16 @@ def voice_listen(
             help="Let voice requests use shell and desktop tools (still asks on the keyboard).",
         ),
     ] = False,
+    speak: Annotated[
+        bool, typer.Option("--speak", help="Say replies aloud (or set speak_replies).")
+    ] = False,
 ) -> None:
     """Wait for the wake word, then answer spoken requests."""
     console = Console()
     settings = load_settings()
-    speaker = (
-        choose_speaker(settings.piper_model)[0] if settings.speak_replies else None
-    )
+    speaker = None
+    if speak or settings.speak_replies:
+        speaker = choose_speaker(settings.piper_model, data_dir=settings.data_dir)[0]
     handler = _voice_handler(settings, console, allow_actions)
 
     labels = {
