@@ -227,12 +227,15 @@ def _print_plan(console: Console, plan: list[str]) -> None:
 def _print_tool_event(console: Console, event: ToolCallEvent) -> None:
     from dumbledore.agent.policy import Decision
 
-    if event.decision == Decision.ALLOW:
-        status = "[green]allowed[/green]"
-    elif event.approved:
-        status = "[green]approved[/green]"
-    else:
+    if not event.approved:
         status = "[red]denied[/red]"
+    else:
+        word = "allowed" if event.decision == Decision.ALLOW else "approved"
+        # Permission and success are different things: a refused path was "allowed" too.
+        if event.result is not None and not event.result.ok:
+            status = f"[yellow]{word}, but failed[/yellow]"
+        else:
+            status = f"[green]{word}[/green]"
 
     summary = _format_args(event.args)
     console.print(
