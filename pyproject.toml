@@ -25,7 +25,7 @@ Changelog = "https://github.com/piyushshukla11/DUMBLEDORE/releases"
 Issues = "https://github.com/piyushshukla11/DUMBLEDORE/issues"
 
 [project.optional-dependencies]
-voice = ["sounddevice>=0.5.6", "numpy>=2.4.6", "openwakeword>=0.6.0", "faster-whisper>=1.2.1"]
+voice = ["sounddevice>=0.5.6", "numpy>=2.4.6", "openwakeword>=0.4.0", "faster-whisper>=1.2.1"]
 phone = ["starlette>=0.37", "uvicorn>=0.30", "cryptography>=42", "segno>=1.6"]
 dev = [
     "pytest>=9.2.0",

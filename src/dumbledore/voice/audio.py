@@ -8,6 +8,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Self
 
+from dumbledore.extras import missing_packages
+
 SAMPLE_RATE = 16_000
 FRAME_SAMPLES = 1_280  # 80 ms, the chunk size openWakeWord expects
 FRAME_BYTES = FRAME_SAMPLES * 2
@@ -93,9 +95,7 @@ class MicSource:
         try:
             import sounddevice as sd
         except ImportError as exc:
-            raise AudioError(
-                'Voice needs extra packages: pip install "dumbledore[voice]"'
-            ) from exc
+            raise AudioError(missing_packages("voice")) from exc
         try:
             self._stream = sd.RawInputStream(
                 samplerate=SAMPLE_RATE,
@@ -127,9 +127,7 @@ def list_input_devices() -> list[str]:
     try:
         import sounddevice as sd
     except ImportError as exc:
-        raise AudioError(
-            'Voice needs extra packages: pip install "dumbledore[voice]"'
-        ) from exc
+        raise AudioError(missing_packages("voice")) from exc
     return [
         f"{i}: {d['name']}"
         for i, d in enumerate(sd.query_devices())

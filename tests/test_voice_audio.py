@@ -79,5 +79,5 @@ def test_mic_needs_open_stream_and_extra(monkeypatch) -> None:
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    with pytest.raises(AudioError, match=r"dumbledore\[voice\]"), MicSource():
+    with pytest.raises(AudioError, match="-m pip install sounddevice"), MicSource():
         pass

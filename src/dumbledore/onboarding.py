@@ -30,7 +30,7 @@ STARTER_CONFIG = f"""\
 # desktop_control = false
 # vision_model = "{DEFAULT_VISION_MODEL}"
 
-# Voice (needs: pip install "dumbledore[voice]")
+# Voice (needs extra packages: `dumbledore voice status` shows how to install them)
 # wake_word = "hey_jarvis"
 # speak_replies = false
 """

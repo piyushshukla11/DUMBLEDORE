@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
+from dumbledore.extras import missing_packages
 from dumbledore.voice.audio import FRAME_SAMPLES, AudioError, frame_ms
 
 # Ready-made words that ship with openWakeWord. There is no model for
@@ -97,9 +98,7 @@ class OpenWakeWordDetector:
             import openwakeword
             from openwakeword.model import Model
         except ImportError as exc:
-            raise AudioError(
-                'Voice needs extra packages: pip install "dumbledore[voice]"'
-            ) from exc
+            raise AudioError(missing_packages("voice")) from exc
         try:
             target = str(self.model_path) if self.model_path else self.word
             framework = (
@@ -150,9 +149,7 @@ def download_wake_models() -> str:
     try:
         import openwakeword
     except ImportError as exc:
-        raise AudioError(
-            'Voice needs extra packages: pip install "dumbledore[voice]"'
-        ) from exc
+        raise AudioError(missing_packages("voice")) from exc
     fetch = getattr(getattr(openwakeword, "utils", None), "download_models", None)
     if fetch is None:
         return "This openWakeWord version already ships its models."

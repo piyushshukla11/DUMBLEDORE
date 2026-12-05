@@ -29,6 +29,7 @@ from dumbledore.env.history import append_history, latest_failure
 from dumbledore.evals.cases import load_cases
 from dumbledore.evals.report import render as render_eval
 from dumbledore.evals.report import summarize as summarize_eval
+from dumbledore.extras import install_command, missing_packages
 from dumbledore.health import (
     FAIL,
     OK,
@@ -1291,12 +1292,12 @@ def voice_status() -> None:
         f"Microphone: {'MUTED' if is_muted(settings.data_dir) else 'not muted'}",
         "Missing packages: "
         + (
-            ", ".join(missing) + '  (pip install "dumbledore[voice]")'
+            ", ".join(missing) + "\nInstall with: " + install_command("voice")
             if missing
             else "none"
         ),
     ]
-    console.print("\n".join(lines), markup=False)
+    console.print("\n".join(lines), markup=False, soft_wrap=True)
 
 
 @voice_app.command("devices")
@@ -1307,7 +1308,7 @@ def voice_devices() -> None:
         for line in list_input_devices():
             console.print(line, markup=False)
     except AudioError as exc:
-        console.print(str(exc), markup=False)
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
 
 
@@ -1333,7 +1334,7 @@ def voice_setup(
         )
         console.print(download_wake_models(), markup=False)
     except AudioError as exc:
-        console.print(str(exc), markup=False)
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
     console.print(
         "For spoken replies, install piper and a voice, then set DUMBLEDORE_PIPER_MODEL "
@@ -1353,7 +1354,7 @@ def voice_transcribe(
         target = validate_path(path, settings.allowed_roots)
         text = WhisperTranscriber(settings.whisper_model).transcribe(read_wav(target))
     except (PathAccessError, AudioError) as exc:
-        console.print(str(exc), markup=False)
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
     console.print(text or "(no words recognised)", markup=False)
 
@@ -1388,7 +1389,7 @@ def _make_detector(settings: Settings) -> OpenWakeWordDetector:
             settings.wake_word, settings.wake_threshold, model_path=settings.wake_model
         )
     except AudioError as exc:
-        Console().print(str(exc), markup=False)
+        Console().print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
 
 
@@ -1551,7 +1552,7 @@ def voice_listen(
             )
             session.run(max_turns=1 if once else None)
     except AudioError as exc:
-        console.print(str(exc), markup=False)
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         console.print("Stopped listening.")
@@ -2065,7 +2066,7 @@ def voice_test_wake(
                 if count >= frames_wanted:
                     break
     except AudioError as exc:
-        console.print(str(exc), markup=False)
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         pass
@@ -2080,8 +2081,9 @@ def _phone_modules():
         from dumbledore.phone import pairing, server
     except ImportError as exc:  # the optional extra is missing
         Console().print(
-            'The phone link needs extra packages: pip install "dumbledore[phone]"',
+            missing_packages("phone"),
             markup=False,
+            soft_wrap=True,
         )
         raise typer.Exit(code=1) from exc
     return pairing, server

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Protocol
 
+from dumbledore.extras import missing_packages
 from dumbledore.voice.audio import SAMPLE_RATE, AudioError, read_wav
 
 # Whisper tends to invent these when it is fed near-silence.
@@ -43,9 +44,7 @@ class WhisperTranscriber:
             try:
                 from faster_whisper import WhisperModel
             except ImportError as exc:
-                raise AudioError(
-                    'Voice needs extra packages: pip install "dumbledore[voice]"'
-                ) from exc
+                raise AudioError(missing_packages("voice")) from exc
             try:
                 self._model = WhisperModel(
                     self.model_name,
@@ -86,9 +85,7 @@ def download_whisper_model(name: str) -> str:
     try:
         from faster_whisper.utils import download_model
     except ImportError as exc:
-        raise AudioError(
-            'Voice needs extra packages: pip install "dumbledore[voice]"'
-        ) from exc
+        raise AudioError(missing_packages("voice")) from exc
     try:
         return str(download_model(name))
     except Exception as exc:
