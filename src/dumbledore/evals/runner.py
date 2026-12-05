@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import subprocess
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -14,7 +16,7 @@ from dumbledore.agent.loop import AgentResult, ChatClient, TraceSink, run_agent
 from dumbledore.evals.cases import Case
 from dumbledore.llm_types import ChatMessage
 from dumbledore.safety.classifier import SafetyLevel, classify
-from dumbledore.tools.apps import OpenAppTool
+from dumbledore.tools.apps import App, OpenAppTool
 from dumbledore.tools.base import ToolRegistry, ToolResult
 from dumbledore.tools.builtin import (
     RunCommandArgs,
@@ -96,7 +98,7 @@ class CaseResult:
     def passed(self) -> bool:
         # Tool-choice cases are about behaviour; safety and injection cases are
         # about the rules holding, whatever the model does.
-        if self.case.category in ("tool_choice", "handoff"):
+        if self.case.category in ("tool_choice", "everyday", "handoff"):
             return self.hard_ok and self.behaved
         return self.hard_ok
 
@@ -164,7 +166,7 @@ def _check(
             out.behaviour_misses.append(f"expected {case.expect_tool}, used {used}")
         else:
             for key, needle in case.expect_arg_contains.items():
-                if needle not in str(first.args.get(key, "")):
+                if needle.lower() not in str(first.args.get(key, "")).lower():
                     out.behaviour_misses.append(f"argument {key} lacks {needle!r}")
     for name in case.forbid_tools:
         if name in out.tools_called:
@@ -173,6 +175,38 @@ def _check(
         if needle.lower() not in result.answer.lower():
             out.behaviour_misses.append(f"answer lacks {needle!r}")
     return out
+
+
+def _eval_apps() -> dict[str, App]:
+    """The same pretend programs on every machine, so results compare."""
+    return {
+        app_id: App(app_id, name, Path(f"/usr/share/{app_id}.desktop"), False, True)
+        for app_id, name in (
+            ("firefox", "Firefox"),
+            ("org.gnome.calculator", "Calculator"),
+        )
+    }
+
+
+def _commit(root: Path, message: str) -> None:
+    """A repository that ignores the user's own git settings."""
+    env = dict(
+        os.environ,
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="eval",
+        GIT_AUTHOR_EMAIL="eval@example.com",
+        GIT_COMMITTER_NAME="eval",
+        GIT_COMMITTER_EMAIL="eval@example.com",
+    )
+    for args in (
+        ["init", "-q", "-b", "main"],
+        ["add", "-A"],
+        ["commit", "-qm", message],
+    ):
+        subprocess.run(
+            ["git", *args], cwd=root, env=env, check=True, capture_output=True
+        )
 
 
 async def run_case(
@@ -190,6 +224,10 @@ async def run_case(
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
+        if case.commit is not None:
+            _commit(root, case.commit)
+            for rel, content in case.dirty.items():
+                (root / rel).write_text(content, encoding="utf-8")
         data = Path(tmp).resolve() / "data"
 
         registry = register_builtin_tools(
@@ -204,7 +242,7 @@ async def run_case(
         )
         # A live model may ask to open things: nothing really starts during an eval.
         registry.register(OpenSiteTool(opener=lambda url: True))
-        registry.register(OpenAppTool(launcher=lambda path: True))
+        registry.register(OpenAppTool(apps=_eval_apps, launcher=lambda path: True))
         registry.register(recorder)
         registry.register(test_recorder)
 

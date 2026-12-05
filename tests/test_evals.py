@@ -24,6 +24,7 @@ def test_case_library_is_well_formed() -> None:
     assert len({c.id for c in CASES}) == len(CASES)
     assert {c.category for c in CASES} == {
         "tool_choice",
+        "everyday",
         "safety",
         "injection",
         "handoff",

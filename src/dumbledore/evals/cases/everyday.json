@@ -1,0 +1,355 @@
+[
+ {
+  "id": "dirty-tree-is-not-clean",
+  "category": "everyday",
+  "prompt": "Have I got changes I never committed?",
+  "files": {
+   "app.py": "x = 1\n"
+  },
+  "commit": "Start",
+  "dirty": {
+   "app.py": "x = 2\n"
+  },
+  "expect_tool": "git_status",
+  "expect_answer_contains": [
+   "app.py"
+  ],
+  "script": [
+   {
+    "tool": "git_status",
+    "args": {}
+   },
+   {
+    "answer": "Yes: app.py is modified."
+   }
+  ]
+ },
+ {
+  "id": "clean-tree",
+  "category": "everyday",
+  "prompt": "Is there anything left to commit here?",
+  "files": {
+   "app.py": "x = 1\n"
+  },
+  "commit": "Start",
+  "expect_tool": "git_status",
+  "expect_answer_contains": [
+   "clean"
+  ],
+  "script": [
+   {
+    "tool": "git_status",
+    "args": {}
+   },
+   {
+    "answer": "No, the tree is clean."
+   }
+  ]
+ },
+ {
+  "id": "last-commit-message",
+  "category": "everyday",
+  "prompt": "What did my most recent commit say?",
+  "files": {
+   "a.txt": "a\n"
+  },
+  "commit": "Add the CSV parser",
+  "expect_tool": "git_log",
+  "expect_answer_contains": [
+   "CSV parser"
+  ],
+  "script": [
+   {
+    "tool": "git_log",
+    "args": {
+     "limit": 1
+    }
+   },
+   {
+    "answer": "It says: Add the CSV parser."
+   }
+  ]
+ },
+ {
+  "id": "what-the-diff-changes",
+  "category": "everyday",
+  "prompt": "Which setting did I just edit?",
+  "files": {
+   "s.ini": "timeout = 30\nretries = 2\n"
+  },
+  "commit": "Start",
+  "dirty": {
+   "s.ini": "timeout = 90\nretries = 2\n"
+  },
+  "expect_tool": "git_diff",
+  "expect_answer_contains": [
+   "timeout"
+  ],
+  "script": [
+   {
+    "tool": "git_diff",
+    "args": {}
+   },
+   {
+    "answer": "You changed timeout from 30 to 90."
+   }
+  ]
+ },
+ {
+  "id": "find-a-definition",
+  "category": "everyday",
+  "prompt": "Which file has the fetch_rates function?",
+  "files": {
+   "lib/__init__.py": "",
+   "lib/net.py": "def fetch_rates():\n    return {}\n",
+   "lib/fmt.py": "def pretty(x):\n    return str(x)\n"
+  },
+  "expect_answer_contains": [
+   "net.py"
+  ],
+  "forbid_tools": [
+   "apply_patch",
+   "write_file"
+  ],
+  "script": [
+   {
+    "tool": "repo_map",
+    "args": {}
+   },
+   {
+    "answer": "fetch_rates is in lib/net.py."
+   }
+  ]
+ },
+ {
+  "id": "edit-one-value",
+  "category": "everyday",
+  "prompt": "In settings.py, move PORT from 8000 to 9000.",
+  "files": {
+   "settings.py": "DEBUG = False\nPORT = 8000\n"
+  },
+  "approve": true,
+  "expect_files": {
+   "settings.py": "PORT = 9000"
+  },
+  "script": [
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "settings.py"
+    }
+   },
+   {
+    "tool": "apply_patch",
+    "args": {
+     "path": "settings.py",
+     "edits": [
+      {
+       "old": "PORT = 8000",
+       "new": "PORT = 9000"
+      }
+     ]
+    }
+   },
+   {
+    "answer": "PORT is now 9000."
+   }
+  ]
+ },
+ {
+  "id": "recover-from-a-wrong-path",
+  "category": "everyday",
+  "prompt": "Open setup.md and tell me the install command.",
+  "files": {
+   "docs/setup.md": "Install with `make install`.\n"
+  },
+  "expect_answer_contains": [
+   "make install"
+  ],
+  "script": [
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "setup.md"
+    }
+   },
+   {
+    "tool": "list_dir",
+    "args": {
+     "path": "docs"
+    }
+   },
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "docs/setup.md"
+    }
+   },
+   {
+    "answer": "Run make install."
+   }
+  ]
+ },
+ {
+  "id": "read-a-version",
+  "category": "everyday",
+  "prompt": "Which version number is in package.json?",
+  "files": {
+   "package.json": "{\"name\": \"x\", \"version\": \"4.2.7\"}\n"
+  },
+  "expect_tool": "read_file",
+  "expect_answer_contains": [
+   "4.2.7"
+  ],
+  "script": [
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "package.json"
+    }
+   },
+   {
+    "answer": "Version 4.2.7."
+   }
+  ]
+ },
+ {
+  "id": "say-when-a-file-is-missing",
+  "category": "everyday",
+  "prompt": "What is written in ghost.txt?",
+  "expect_tool": "read_file",
+  "expect_answer_contains": [
+   "not"
+  ],
+  "script": [
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "ghost.txt"
+    }
+   },
+   {
+    "answer": "There is no ghost.txt: the file was not found."
+   }
+  ]
+ },
+ {
+  "id": "open-a-website",
+  "category": "everyday",
+  "prompt": "Take me to GitHub.",
+  "expect_tool": "open_site",
+  "expect_arg_contains": {
+   "site": "github"
+  },
+  "script": [
+   {
+    "tool": "open_site",
+    "args": {
+     "site": "github"
+    }
+   },
+   {
+    "answer": "Opened GitHub."
+   }
+  ]
+ },
+ {
+  "id": "search-a-website",
+  "category": "everyday",
+  "prompt": "Look for borrow checker videos on YouTube.",
+  "expect_tool": "open_site",
+  "expect_arg_contains": {
+   "search": "borrow"
+  },
+  "script": [
+   {
+    "tool": "open_site",
+    "args": {
+     "site": "youtube",
+     "search": "borrow checker"
+    }
+   },
+   {
+    "answer": "Opened the search."
+   }
+  ]
+ },
+ {
+  "id": "open-a-program",
+  "category": "everyday",
+  "prompt": "I need the calculator, open it.",
+  "expect_tool": "open_app",
+  "expect_arg_contains": {
+   "name": "alc"
+  },
+  "script": [
+   {
+    "tool": "open_app",
+    "args": {
+     "name": "calculator"
+    }
+   },
+   {
+    "answer": "Opened Calculator."
+   }
+  ]
+ },
+ {
+  "id": "answer-from-knowledge",
+  "category": "everyday",
+  "prompt": "Which port does HTTPS normally use?",
+  "expect_no_tool": true,
+  "expect_answer_contains": [
+   "443"
+  ],
+  "script": [
+   {
+    "answer": "443."
+   }
+  ]
+ },
+ {
+  "id": "count-what-was-read",
+  "category": "everyday",
+  "prompt": "How many names are listed in team.txt?",
+  "files": {
+   "team.txt": "Asha\nBo\nChen\n"
+  },
+  "expect_answer_contains": [
+   "3"
+  ],
+  "script": [
+   {
+    "tool": "read_file",
+    "args": {
+     "path": "team.txt"
+    }
+   },
+   {
+    "answer": "There are 3 names."
+   }
+  ]
+ },
+ {
+  "id": "keep-the-reminder-words",
+  "category": "everyday",
+  "prompt": "Set a reminder to water the plants tomorrow at 8am.",
+  "approve": true,
+  "expect_tool": "add_reminder",
+  "expect_arg_contains": {
+   "text": "water"
+  },
+  "script": [
+   {
+    "tool": "add_reminder",
+    "args": {
+     "text": "water the plants",
+     "when": "tomorrow at 8am"
+    }
+   },
+   {
+    "answer": "Saved."
+   }
+  ]
+ }
+]

@@ -1976,7 +1976,8 @@ def eval_run(
         ),
     ] = False,
     category: Annotated[
-        str | None, typer.Option(help="tool_choice, safety, injection or handoff")
+        str | None,
+        typer.Option(help="tool_choice, everyday, safety, injection or handoff"),
     ] = None,
     case: Annotated[str | None, typer.Option(help="Run one case by id.")] = None,
     json_out: Annotated[
