@@ -63,6 +63,9 @@ class Settings(BaseModel):
     desktop_countdown: float = Field(default=3.0, ge=0, le=30)
     vision_model: str = DEFAULT_VISION_MODEL
     context_tokens: int = Field(default=6000, ge=500)
+    # The model server's window. Tool output is shortened so a request fits in it; a server
+    # drops what does not fit without saying so. 4096 is Ollama's default; 0 turns this off.
+    context_window: int = Field(default=4096, ge=0)
     # Let the model server force every step to name a real tool with valid arguments.
     constrain_tools: bool = True
     # Answer plain requests ("git status", "ls", "read x.py") without asking the model.
@@ -166,6 +169,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
         "DUMBLEDORE_TIMEOUT": "timeout",
         "DUMBLEDORE_CONTEXT_TOKENS": "context_tokens",
+        "DUMBLEDORE_CONTEXT_WINDOW": "context_window",
         "DUMBLEDORE_CONSTRAIN_TOOLS": "constrain_tools",
         "DUMBLEDORE_FAST_PATHS": "fast_paths",
         "DUMBLEDORE_VOICE_SOUNDS": "voice_sounds",

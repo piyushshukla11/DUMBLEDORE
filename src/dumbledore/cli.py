@@ -367,9 +367,18 @@ async def _ask_with_client(
             return await _to_thread(typed_confirm, "Run this action?")
         return typer.confirm("Run this action?", default=False)
 
+    from dumbledore.agent.fastpath import FastPathLLM
+    from dumbledore.agent.fit import fitted
+
+    # A plain request's answer is the tool output itself, so there is nothing to shorten.
+    model = (
+        client
+        if isinstance(client, FastPathLLM)
+        else fitted(client, settings.context_window)
+    )
     return await run_agent(
         question,
-        llm=client,
+        llm=model,
         registry=registry,
         approve=approve,
         on_event=lambda event: _print_tool_event(console, event),

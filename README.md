@@ -159,6 +159,10 @@ Requests that are exactly one tool call (`git status`, `what branch am I on`, `g
 
 For "what does this project do", "give me an overview" or "explain this repository", Dumbledore reads the start of the README and of the project file (`pyproject.toml`, `package.json`, ...) before the model's first turn; without a README it lists the folder and maps the code. Only the model's summary is left to the model, and the reads go through the same path rules and action log as always. With two models configured the main one answers. `DUMBLEDORE_FAST_PATHS=false` turns this off too.
 
+### Fitting the model's window
+
+A model server drops what does not fit its window without saying so; the model then answers as if a tool had returned nothing. Before each request Dumbledore shortens tool output to fit `context_window` (older results first, then the newest, keeping its start and end and saying how much was left out). The instructions, your question and the model's own steps are never changed, and the full output is still in the action log. Raise `context_window` if your server has a larger window (Ollama's default is 4096; `dumbledore model serve` uses 8192).
+
 ### Constrained output
 
 With `constrain_tools` on (the default), Dumbledore sends the model server a JSON schema that lists every real tool with its own argument shape, so a step can only name a tool that exists with arguments that fit it. If a server cannot use the schema it falls back to the plain one automatically. The result is still validated in code, so this helps the model; it is not what enforces safety.
@@ -364,6 +368,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
 | `trusted_sites` / `site_shortcuts` | config file only | none (extra domains that open without asking, and names you can say) |
 | `trusted_apps` | config file only | none (extra programs that open without asking) |
+| `context_window` | `DUMBLEDORE_CONTEXT_WINDOW` | `4096` (the server's window; long tool output is shortened to fit; `0` turns it off) |
 | `voice_sounds` | `DUMBLEDORE_VOICE_SOUNDS` | `true` (chime when it hears you, tone on a failure) |
 | `fast_paths` | `DUMBLEDORE_FAST_PATHS` | `true` (answer plain requests like `git status` or `ls` without the model) |
 | `constrain_tools` | `DUMBLEDORE_CONSTRAIN_TOOLS` | `true` (the server may only write steps for real tools with valid arguments) |
