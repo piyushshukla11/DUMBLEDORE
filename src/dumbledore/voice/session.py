@@ -247,6 +247,15 @@ class VoiceSession:
             if next(self._frames, None) is None:
                 return
 
+    def _can_interrupt(self) -> bool:
+        """Listen for the wake word while thinking and speaking?
+
+        Only with a cheap detector. A spoken name means turning sound into text, which
+        here would mostly transcribe Dumbledore's own voice from the speakers and take
+        processor time the language model needs. The microphone is still read, so no
+        old sound piles up."""
+        return bool(getattr(self._detector, "cheap", True))
+
     def _speak(self, reply: str) -> tuple[bool, bool]:
         """Say the reply. Returns (spoken, interrupted).
 
@@ -260,10 +269,11 @@ class VoiceSession:
         if playback is None:
             return False, False
         self._detector.reset()
+        barge_in = self._can_interrupt()
         for frame in self._frames:
             if playback.done() or self._should_stop():
                 break
-            if not self._is_muted() and self._detector.process(frame):
+            if barge_in and not self._is_muted() and self._detector.process(frame):
                 playback.stop()
                 return True, True
         else:
@@ -307,6 +317,7 @@ class VoiceSession:
         worker.start()
         interrupted = False
         self._detector.reset()
+        barge_in = self._can_interrupt()
         began = time.monotonic()
         acked = False
         for frame in self._frames:
@@ -324,7 +335,7 @@ class VoiceSession:
                 self._acks += 1
             if self._should_stop():
                 break
-            if not self._is_muted() and self._detector.process(frame):
+            if barge_in and not self._is_muted() and self._detector.process(frame):
                 interrupted = True
                 break
         cancelled.set()

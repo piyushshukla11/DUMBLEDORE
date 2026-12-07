@@ -185,6 +185,9 @@ class NameDetector:
     `carry` so "Dumbledore, open the browser" works in one go.
     """
 
+    # Too costly to run while the assistant is thinking or speaking (see VoiceSession).
+    cheap = False
+
     transcriber: Transcriber
     name: str = "dumbledore"
     silence_ms: int = 500

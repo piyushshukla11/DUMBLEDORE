@@ -332,7 +332,9 @@ To feel quicker: when the wake word is heard (and when a follow-up window opens)
 
 **Running all the time.** `dumbledore voice service --install` writes two systemd user units, enables both so they start at every login, and starts the orb. The microphone listener is not started by that; add `--start` to start it now, or run `systemctl --user start dumbledore-voice`. Check them with `systemctl --user status dumbledore-voice dumbledore-orb`.
 
-While it is speaking you can cut it off by saying the wake word again; it stops at once and listens for your next request without waiting for another wake word. Only the wake word interrupts, not loudness, because the speaker's own sound would trigger it. This is covered by tests with fake audio and has not been tried with a live microphone and speakers.
+**Why the first answer can take minutes, and what is done about it.** On a laptop without a graphics card most of the wait is the model reading its instructions (about 2,000 tokens) before it writes anything. Measured here with `qwen2.5:3b`: a spoken question took 120 s with nothing read yet, and 3 s once the instructions had been read, because the model server keeps what it read. So `voice listen` has the model read them in the background as soon as it starts (this takes about two minutes here, and a request that arrives meanwhile waits for it). Running it as a login service means this is done long before you speak. Any other use of the same model with different instructions (for example `dumbledore ask` in a terminal) replaces what was kept, and the next spoken request pays again. With a spoken name, the name listener is also paused while Dumbledore thinks and speaks: it was transcribing Dumbledore's own voice from the speakers and taking processor time from the model.
+
+While it is speaking you can cut it off by saying the wake word again (with a trained wake word such as "hey jarvis"; not with a spoken name, see above); it stops at once and listens for your next request without waiting for another wake word. Only the wake word interrupts, not loudness, because the speaker's own sound would trigger it. This is covered by tests with fake audio and has not been tried with a live microphone and speakers.
 
 `--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
 
@@ -350,6 +352,8 @@ After that "open wiki" works by name. Any other address asks first.
 **Which programs open without asking.** Only programs with a desktop menu entry can be opened, and never with arguments. A terminal, browser, file manager, calculator, Spotify, VLC or mpv installed system-wide opens straight away; anything else, including entries in your home folder, asks first. Programs that run inside a terminal are not started. To trust more, add their names to the same config file, above any `[section]`:
 
     trusted_apps = ["discord", "obsidian"]
+
+Or trust every program that has a menu entry with `trusted_apps = ["*"]`. Be aware that a program's menu entry in your home folder can be written by anything running as you, and the model could be steered (for example by text on a web page it read) into opening one; opening a program is still never given arguments, and shell commands, file changes and desktop control still ask.
 
 This uses `gio launch`, so it needs a Linux desktop.
 
@@ -399,7 +403,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `backend` | `DUMBLEDORE_BACKEND` | `ollama` (or `openai` for llama-server, LM Studio, vLLM) |
 | `fast_model` | `DUMBLEDORE_FAST_MODEL` | unset (one model answers everything) |
 | `trusted_sites` / `site_shortcuts` | config file only | none (extra domains that open without asking, and names you can say) |
-| `trusted_apps` | config file only | none (extra programs that open without asking) |
+| `trusted_apps` | config file only | none (extra programs that open without asking; `["*"]` for all) |
 | `context_window` | `DUMBLEDORE_CONTEXT_WINDOW` | `4096` (the server's window; long tool output is shortened to fit; `0` turns it off) |
 | `voice_sounds` | `DUMBLEDORE_VOICE_SOUNDS` | `true` (chime when it hears you, tone on a failure) |
 | `fast_paths` | `DUMBLEDORE_FAST_PATHS` | `true` (answer plain requests like `git status` or `ls` without the model) |
