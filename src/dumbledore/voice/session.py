@@ -18,6 +18,30 @@ from dumbledore.voice.tts import Playback, Speaker
 from dumbledore.voice.wake import WakeDetector, wait_for_wake
 
 MUTE_FILE = "voice.mute"
+# Said by themselves, these end a conversation without asking the model anything.
+DISMISSALS = frozenset(
+    {
+        "thanks",
+        "thank you",
+        "that's all",
+        "that is all",
+        "stop",
+        "never mind",
+        "nevermind",
+        "cancel",
+        "goodbye",
+        "bye",
+    }
+)
+
+
+def is_dismissal(text: str) -> bool:
+    words = "".join(
+        c for c in text.lower().replace("\u2019", "'") if c.isalpha() or c in "' "
+    )
+    return " ".join(words.split()) in DISMISSALS
+
+
 # Skip the tail of the wake word itself so it is not heard as part of the request.
 AFTER_WAKE_SKIP_MS = 400.0
 
@@ -80,6 +104,8 @@ class Turn:
     reply: str
     spoken: bool
     interrupted: bool = False
+    timed_out: bool = False  # a follow-up window passed with nothing said
+    dismissed: bool = False  # "thanks", "stop": the conversation is over
 
 
 class VoiceSession:
@@ -95,6 +121,7 @@ class VoiceSession:
         speaker: Speaker | None = None,
         silence_ms: int = 900,
         max_seconds: float = 20.0,
+        follow_up_seconds: float = 0.0,
         is_muted: Callable[[], bool] = lambda: False,
         should_stop: Callable[[], bool] = lambda: False,
         on_status: Callable[[str], None] = lambda _s: None,
@@ -108,6 +135,7 @@ class VoiceSession:
         self._speaker = speaker
         self._silence_ms = silence_ms
         self._max_seconds = max_seconds
+        self._follow_up_seconds = follow_up_seconds
         self._is_muted = is_muted
         self._should_stop = should_stop
         self._status = on_status
@@ -193,8 +221,10 @@ class VoiceSession:
         speech.join()
         return out.get("reply", ""), bool(speech.said), interrupted
 
-    def run_once(self, *, skip_wake: bool = False) -> Turn | None:
-        if not skip_wake:
+    def run_once(
+        self, *, skip_wake: bool = False, follow_up: bool = False
+    ) -> Turn | None:
+        if not skip_wake and not follow_up:
             self._status("waiting")
             self._detector.reset()
             heard_wake = wait_for_wake(
@@ -207,11 +237,16 @@ class VoiceSession:
                 return None
             self._skip(AFTER_WAKE_SKIP_MS)
 
-        self._status("listening")
+        self._status("follow-up" if follow_up else "listening")
         audio, outcome = record_utterance(
-            self._frames, silence_ms=self._silence_ms, max_seconds=self._max_seconds
+            self._frames,
+            silence_ms=self._silence_ms,
+            max_seconds=self._max_seconds,
+            **({"no_speech_seconds": self._follow_up_seconds} if follow_up else {}),
         )
         if outcome == Outcome.NO_SPEECH or not audio:
+            if follow_up:
+                return Turn("", "", False, timed_out=True)
             self._status("heard nothing")
             return Turn("", "", False)
 
@@ -221,6 +256,8 @@ class VoiceSession:
         if not text:
             self._status("could not make out any words")
             return Turn("", "", False)
+        if is_dismissal(text):
+            return Turn(text, "", False, dismissed=True)
 
         if self._stream_handler is not None and hasattr(self._speaker, "start"):
             reply, spoken, interrupted = self._answer_while_speaking(text)
@@ -238,10 +275,20 @@ class VoiceSession:
     def run(self, max_turns: int | None = None) -> list[Turn]:
         turns: list[Turn] = []
         self._resume = False
+        follow_up = False
         while not self._should_stop() and (max_turns is None or len(turns) < max_turns):
             # After an interruption the wake word was just said: listen right away.
-            turn = self.run_once(skip_wake=self._resume)
+            turn = self.run_once(skip_wake=self._resume, follow_up=follow_up)
             if turn is None:
                 break
-            turns.append(turn)
+            if not turn.timed_out:
+                turns.append(turn)
+            # After a real answer, stay open for a follow-up for a short while.
+            follow_up = (
+                self._follow_up_seconds > 0
+                and bool(turn.heard)
+                and bool(turn.reply)
+                and not turn.dismissed
+                and not turn.interrupted
+            )
         return turns

@@ -320,6 +320,8 @@ Hearing you uses faster-whisper. **Speaking back** is optional:
 
 With a voice set up, the answer is spoken sentence by sentence while the model is still writing it, so speech starts after the first sentence instead of after the whole answer. Code blocks are never read out. If a reply was not written piece by piece (for instance a plain request like "git status"), it is spoken whole once it is ready. There can be a short gap between sentences while the next one is turned into sound.
 
+After an answer it keeps listening for follow-up questions for `follow_up_seconds` (6 by default) without needing the wake word again, and the screen says "MIC LIVE: listening for a follow-up". Say "thanks", "that's all" or "stop" to end the conversation early, or stay quiet and it goes back to waiting for the wake word. Set `follow_up_seconds = 0` to need the wake word every time; with `--push-to-talk` it is always off. This is the one time the microphone records without the wake word, so it is on screen and short.
+
 While it is speaking you can cut it off by saying the wake word again; it stops at once and listens for your next request without waiting for another wake word. Only the wake word interrupts, not loudness, because the speaker's own sound would trigger it. This is covered by tests with fake audio and has not been tried with a live microphone and speakers.
 
 `--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
@@ -413,6 +415,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `piper_model` | `DUMBLEDORE_PIPER_MODEL` | unset |
 | `silence_ms` | `DUMBLEDORE_SILENCE_MS` | `900` |
 | `max_listen_seconds` | `DUMBLEDORE_MAX_LISTEN_SECONDS` | `20` |
+| `follow_up_seconds` | `DUMBLEDORE_FOLLOW_UP_SECONDS` | `6` |
 | `desktop_control` | `DUMBLEDORE_DESKTOP_CONTROL` | `false` |
 | `desktop_max_actions` | `DUMBLEDORE_DESKTOP_MAX_ACTIONS` | `20` |
 | `desktop_countdown` | `DUMBLEDORE_DESKTOP_COUNTDOWN` | `3.0` |

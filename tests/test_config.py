@@ -84,3 +84,10 @@ def test_voice_settings_reject_bad_values() -> None:
         Settings(wake_threshold=0)
     with pytest.raises(ValidationError):
         Settings(silence_ms=10)
+
+
+def test_follow_up_window_setting(monkeypatch) -> None:
+    assert Settings().follow_up_seconds == 6.0
+    assert Settings(follow_up_seconds=0).follow_up_seconds == 0
+    with pytest.raises(ValueError):
+        Settings(follow_up_seconds=-1)
