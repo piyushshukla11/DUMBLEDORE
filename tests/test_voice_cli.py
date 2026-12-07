@@ -245,3 +245,28 @@ def test_test_wake_prints_scores_and_a_summary(env: Path, monkeypatch) -> None:
     assert res.exit_code == 0
     assert "score 0.20" in res.stdout and "would wake" in res.stdout
     assert "Highest score 0.90, woke 1 time(s)" in res.stdout
+
+
+def test_model_warming_is_rate_limited_and_can_be_switched_off(monkeypatch) -> None:
+    import threading
+
+    from dumbledore import cli
+    from dumbledore.config import Settings
+
+    started: list[object] = []
+
+    class FakeThread:
+        def __init__(self, target, daemon=None) -> None:
+            self.target = target
+
+        def start(self) -> None:
+            started.append(self.target)
+
+    monkeypatch.setattr(threading, "Thread", FakeThread)
+    cli._WARMING["last"] = 0.0
+    cli._warm_model_in_background(Settings(keep_model_loaded_minutes=0))
+    cli._warm_model_in_background(Settings(backend="openai"))
+    assert started == []
+    cli._warm_model_in_background(Settings())
+    cli._warm_model_in_background(Settings())  # too soon after the first
+    assert len(started) == 1

@@ -60,6 +60,10 @@ class Settings(BaseModel):
     max_listen_seconds: float = Field(default=20.0, gt=1, le=120)
     # After an answer, keep listening this long for a follow-up without the wake word.
     follow_up_seconds: float = Field(default=6.0, ge=0, le=30)
+    # Say "one moment" when an answer takes longer than this (0 = never).
+    ack_after_seconds: float = Field(default=1.5, ge=0, le=30)
+    # Start loading the model when the wake word is heard, and keep it loaded this long (0 = off).
+    keep_model_loaded_minutes: float = Field(default=30.0, ge=0, le=1440)
     desktop_control: bool = False
     desktop_max_actions: int = Field(default=20, ge=1, le=200)
     desktop_countdown: float = Field(default=3.0, ge=0, le=30)
@@ -192,6 +196,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_SILENCE_MS": "silence_ms",
         "DUMBLEDORE_MAX_LISTEN_SECONDS": "max_listen_seconds",
         "DUMBLEDORE_FOLLOW_UP_SECONDS": "follow_up_seconds",
+        "DUMBLEDORE_ACK_AFTER_SECONDS": "ack_after_seconds",
+        "DUMBLEDORE_KEEP_MODEL_LOADED_MINUTES": "keep_model_loaded_minutes",
         "DUMBLEDORE_DESKTOP_CONTROL": "desktop_control",
         "DUMBLEDORE_DESKTOP_MAX_ACTIONS": "desktop_max_actions",
         "DUMBLEDORE_DESKTOP_COUNTDOWN": "desktop_countdown",

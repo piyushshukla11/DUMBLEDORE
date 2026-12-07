@@ -207,6 +207,30 @@ class LLMClient:
         except httpx.TransportError as exc:
             raise LLMConnectionError(f"Could not connect to {root}: {exc}") from exc
 
+    async def warm_up(self, keep_minutes: float = 30.0) -> bool:
+        """Ask Ollama to load the model now and keep it loaded. Never raises.
+
+        An empty chat request loads a model without generating anything. The
+        OpenAI-style path cannot ask for a keep-alive time, so this uses Ollama's own.
+        """
+        if not is_local_url(self.base_url):
+            return False
+        root = self.base_url.removesuffix("/v1")
+        payload = {
+            "model": self.model,
+            "messages": [],
+            "stream": False,
+            "keep_alive": f"{max(1, round(keep_minutes))}m",
+        }
+        try:
+            async with httpx.AsyncClient(
+                base_url=root, timeout=self.timeout, transport=self._transport
+            ) as client:
+                response = await client.post("/api/chat", json=payload)
+        except httpx.HTTPError:
+            return False
+        return response.status_code < 400
+
     async def list_models(self) -> list[str]:
         data = await self._request("GET", "/models")
         items = data.get("data")

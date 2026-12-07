@@ -91,3 +91,9 @@ def test_follow_up_window_setting(monkeypatch) -> None:
     assert Settings(follow_up_seconds=0).follow_up_seconds == 0
     with pytest.raises(ValueError):
         Settings(follow_up_seconds=-1)
+
+
+def test_speed_settings() -> None:
+    s = Settings()
+    assert s.ack_after_seconds == 1.5 and s.keep_model_loaded_minutes == 30.0
+    assert Settings(keep_model_loaded_minutes=0).keep_model_loaded_minutes == 0

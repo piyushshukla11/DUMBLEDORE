@@ -185,3 +185,62 @@ def test_without_a_stream_handler_nothing_changes() -> None:
     session, _ = make(request_frames(), speaker=StreamSpeaker(), transcriber=FakeSTT())
     assert MarkerDetector  # imported for the shared fixtures
     assert session.run_once() is not None
+
+
+def slow_frames(extra: int = 40):
+    yield from stream(WAKE, noise(500), tone(1000), noise(1500))
+    for _ in range(extra):
+        time.sleep(0.01)
+        yield noise(80)[:2560]
+
+
+def test_a_slow_answer_gets_a_short_spoken_filler_first() -> None:
+    speaker = StreamSpeaker()
+    release = threading.Event()
+
+    def handler(text: str, on_text) -> str:
+        release.wait(2)
+        on_text("Everything passes on this branch right now. ")
+        return "Everything passes on this branch right now."
+
+    threading.Timer(0.25, release.set).start()
+    session, _ = make(
+        slow_frames(200),
+        speaker=speaker,
+        stream_handler=handler,
+        ack_after_seconds=0.05,
+    )
+    turn = session.run_once()
+    assert turn is not None and turn.spoken
+    assert speaker.log == ["One moment.", "Everything passes on this branch right now."]
+
+
+def test_a_quick_answer_gets_no_filler() -> None:
+    speaker = StreamSpeaker()
+    session, _ = make(
+        request_frames(),
+        speaker=speaker,
+        stream_handler=lambda t, on: "Opened it.",
+        ack_after_seconds=5.0,
+    )
+    session.run_once()
+    assert speaker.log == ["Opened it."]
+
+
+def test_a_filler_does_not_stand_in_for_an_unstreamed_reply() -> None:
+    speaker = StreamSpeaker()
+    release = threading.Event()
+
+    def handler(text: str, on_text) -> str:
+        release.wait(2)
+        return "Done, the branch is clean."  # never arrived piece by piece
+
+    threading.Timer(0.25, release.set).start()
+    session, _ = make(
+        slow_frames(200),
+        speaker=speaker,
+        stream_handler=handler,
+        ack_after_seconds=0.05,
+    )
+    session.run_once()
+    assert speaker.log == ["One moment.", "Done, the branch is clean."]
