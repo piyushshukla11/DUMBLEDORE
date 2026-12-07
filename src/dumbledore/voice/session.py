@@ -134,6 +134,21 @@ def is_dismissal(text: str) -> bool:
     return not rest
 
 
+# Added after what was heard, so the instructions before it stay the same on every request
+# (the model server reuses its work on those; see README).
+SPOKEN_NOTE = (
+    "(This request was spoken and turned into text, so words may be misheard. Reply in "
+    "one or two short sentences that read well aloud, without links, lists or code. If "
+    "the words do not make sense as a request, ask what was meant instead of doing "
+    "anything.)"
+)
+
+
+def spoken_request(text: str) -> str:
+    """What the model is given for a spoken request: the words, then the note."""
+    return f"{text.strip()}\n\n{SPOKEN_NOTE}"
+
+
 def mute_path(data_dir: Path) -> Path:
     return Path(data_dir) / MUTE_FILE
 
