@@ -77,7 +77,7 @@ def test_full_turn() -> None:
     assert turn is not None and turn.heard == "what time is it"
     assert turn.reply == "you said what time is it" and turn.spoken
     assert speaker.said == [turn.reply]
-    assert statuses == ["waiting", "listening", "thinking", "speaking"]
+    assert statuses == ["waiting", "listening", "hearing", "thinking", "speaking"]
 
 
 def test_nothing_said_after_wake() -> None:

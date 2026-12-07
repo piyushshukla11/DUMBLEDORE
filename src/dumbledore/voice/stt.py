@@ -46,6 +46,10 @@ class WhisperTranscriber:
         self._local_only = local_only
         self._model: Any = None
 
+    def warm(self) -> None:
+        """Load the model now, so the first request does not wait for it."""
+        self._load()
+
     def _load(self) -> Any:
         if self._model is None:
             try:

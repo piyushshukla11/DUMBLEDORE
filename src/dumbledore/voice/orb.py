@@ -6,8 +6,9 @@ from pathlib import Path
 
 # What the on-screen orb is told. Anything else means "hide".
 ORB_STATES = {
-    "listening": "listening",
-    "follow-up": "listening",
+    "listening": "ready",  # on screen, waiting for you to speak
+    "follow-up": "ready",
+    "hearing": "hearing",  # you are speaking
     "thinking": "thinking",
     "speaking": "speaking",
     "denied": "denied",
