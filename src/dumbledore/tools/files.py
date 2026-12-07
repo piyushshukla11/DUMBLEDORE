@@ -41,7 +41,13 @@ def _check_target(
     label: str,
 ) -> Path:
     expanded = Path(raw).expanduser()
-    if expanded.is_symlink():
+    try:
+        is_link = expanded.is_symlink()
+    except OSError as exc:  # for example a parent folder we may not look into
+        raise PathAccessError(
+            f"{label} cannot be checked: {expanded} ({exc.strerror})"
+        ) from exc
+    if is_link:
         raise PathAccessError(f"{label} is a symlink, refusing: {expanded}")
     target = validate_path(raw, allowed_roots)
     # Never let a tool touch our own log or backups.

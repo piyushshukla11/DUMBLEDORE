@@ -181,3 +181,29 @@ def test_run_command_caps_large_output() -> None:
     assert res.output.startswith("A" * 100)
     assert res.output.endswith("Z" * 100)
     assert "[truncated 500 characters]" in res.output
+
+
+def test_write_file_refuses_a_path_it_may_not_look_into(tmp_path: Path) -> None:
+    from dumbledore.tools.files import WriteFileArgs, WriteFileTool
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "secret.txt").write_text("x", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        if os.access(
+            locked, os.X_OK
+        ):  # running as root: the folder is not really locked
+            pytest.skip("cannot lock a folder for this user")
+        tool = WriteFileTool([tmp_path], tmp_path / "data")
+        result = asyncio.run(
+            tool.run(
+                WriteFileArgs(
+                    path=str(locked / "secret.txt"), content="y", overwrite=True
+                )
+            )
+        )
+    finally:
+        locked.chmod(0o700)
+    assert not result.ok
+    assert "cannot be checked" in (result.error or "")
