@@ -20,6 +20,7 @@ ShellRoot {
     readonly property string statePath: (Quickshell.env("DUMBLEDORE_ORB_STATE") || ((Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/dumbledore/orb.state"))
     property real cursorX: 0
     property real cursorY: 0
+    readonly property color lineColor: mode === "denied" ? "#ff5a5a" : "#be82ff"
 
     FileView {
         path: root.statePath
@@ -55,7 +56,7 @@ ShellRoot {
 
     PanelWindow {
         id: win
-        visible: canvas.opacity > 0.01
+        visible: scene.opacity > 0.01
         color: "transparent"
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
@@ -63,57 +64,99 @@ ShellRoot {
         WlrLayershell.namespace: "dumbledore-orb"
         mask: Region {}   // empty: clicks go through to whatever is underneath
 
-        Canvas {
-            id: canvas
+        // Points and lines are ordinary scene items, so the graphics card draws them.
+        // (A 2D canvas drawn by the processor cost about half a core.)
+        Item {
+            id: scene
             anchors.fill: parent
             opacity: root.active ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
-            renderTarget: Canvas.FramebufferObject
 
             readonly property int count: 46
+            readonly property int maxLines: 260
             property var px: []
             property var py: []
             property var seedA: []
             property var seedB: []
             property var seedR: []
-            property var sphere: []   // points on a sphere, one per node
-            property real blend: 0     // 0 = spread and flowing, 1 = small ball
+            // Steady "random" numbers by index, so items made before onCompleted can use them.
+            function rnd(i, salt) {
+                const x = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
+                return x - Math.floor(x)
+            }
+            function sizeOf(i) { return 2.0 + (0.25 + rnd(i, 3) * 0.75) * 1.6 }
+            property var sphere: []
+            property var adj: new Uint8Array(46 * 46)
+            property real blend: 0      // 0 = spread and flowing, 1 = small ball
             property real clock: 0
             property real last: 0
+            property int lastLines: 0
 
             Component.onCompleted: {
                 const n = count
                 for (let i = 0; i < n; i++) {
-                    seedA.push(Math.random() * Math.PI * 2)
-                    seedB.push(0.6 + Math.random() * 0.9)
-                    seedR.push(0.25 + Math.random() * 0.75)
-                    // Fibonacci sphere
-                    const y = 1 - (i / (n - 1)) * 2
+                    seedA.push(rnd(i, 1) * Math.PI * 2)
+                    seedB.push(0.6 + rnd(i, 2) * 0.9)
+                    seedR.push(0.25 + rnd(i, 3) * 0.75)
+                    const y = 1 - (i / (n - 1)) * 2     // Fibonacci sphere
                     const r = Math.sqrt(1 - y * y)
                     const th = i * 2.399963
                     sphere.push([Math.cos(th) * r, y, Math.sin(th) * r])
-                    px.push(width / 2 + (Math.random() - 0.5) * 400)
-                    py.push(height - 220 + (Math.random() - 0.5) * 160)
+                    px.push(width / 2 + (rnd(i, 4) - 0.5) * 400)
+                    py.push(height - 220 + (rnd(i, 5) - 0.5) * 160)
                 }
             }
 
-            function palette() {
-                return root.mode === "denied" ? [255, 90, 90] : [190, 130, 255]
+            Repeater {
+                id: lines
+                model: scene.maxLines
+                Rectangle {
+                    height: 1
+                    color: root.lineColor
+                    transformOrigin: Item.Left
+                    visible: false
+                    antialiasing: true
+                }
+            }
+            Repeater {
+                id: glows
+                model: scene.count
+                Rectangle {
+                    required property int index
+                    property real size: scene.sizeOf(index)
+                    width: size * 6.4
+                    height: width
+                    radius: width / 2
+                    color: root.lineColor
+                    opacity: 0.16
+                }
+            }
+            Repeater {
+                id: dots
+                model: scene.count
+                Rectangle {
+                    required property int index
+                    property real size: scene.sizeOf(index)
+                    width: size * 2
+                    height: width
+                    radius: size
+                    color: "#f5e6ff"
+                    opacity: 0.95
+                }
+            }
+            Rectangle {   // a soft core, so the ball reads as one object
+                id: core
+                radius: width / 2
+                color: root.lineColor
+                opacity: 0.22 * Math.max(0, scene.blend * 2 - 1)
             }
 
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                if (!root.active && opacity < 0.02) return
-
+            function step() {
                 const now = Date.now() / 1000
-                let dt = last > 0 ? Math.min(0.06, now - last) : 0.033
+                const dt = last > 0 ? Math.min(0.06, now - last) : 0.033
                 last = now
                 clock += dt
-
-                // Ease toward the ball while someone is speaking, and back out afterwards.
-                const goal = root.ball ? 1 : 0
-                blend += (goal - blend) * Math.min(1, dt * 3.2)
+                blend += ((root.ball ? 1 : 0) - blend) * Math.min(1, dt * 3.2)
 
                 const n = count
                 const sx = win.screen ? win.screen.x : 0
@@ -124,9 +167,9 @@ ShellRoot {
                 const pulse = root.mode === "speaking" ? Math.sin(clock * 9) * 5 : root.mode === "hearing" ? Math.sin(clock * 5) * 2 : 0
                 const radius = 34 + pulse
                 const cosS = Math.cos(clock * spin), sinS = Math.sin(clock * spin)
+                const homeX = width / 2, homeY = height - 230
 
                 // Where each point wants to be: a wide flowing cloud, or a spinning ball.
-                const homeX = width / 2, homeY = height - 230
                 for (let i = 0; i < n; i++) {
                     const a = seedA[i] + clock * 0.17 * seedB[i]
                     const b = seedA[i] * 1.7 + clock * 0.11 * seedB[i]
@@ -136,70 +179,66 @@ ShellRoot {
                     const rx = s[0] * cosS + s[2] * sinS
                     const rz = -s[0] * sinS + s[2] * cosS
                     const depth = 0.8 + 0.2 * rz
-                    const bx = cx + rx * radius * depth
-                    const by = cy + s[1] * radius * depth
-                    const tx = fx + (bx - fx) * blend
-                    const ty = fy + (by - fy) * blend
-                    const k = Math.min(1, dt * (2.2 + 4.5 * blend) * (0.8 + 0.4 * seedB[i] / 1.5))
+                    const tx = fx + (cx + rx * radius * depth - fx) * blend
+                    const ty = fy + (cy + s[1] * radius * depth - fy) * blend
+                    const k = Math.min(1, dt * (2.2 + 4.5 * blend) * (0.8 + 0.27 * seedB[i]))
                     px[i] += (tx - px[i]) * k
                     py[i] += (ty - py[i]) * k
+                    const g = glows.itemAt(i), d = dots.itemAt(i)
+                    g.x = px[i] - g.width / 2; g.y = py[i] - g.width / 2
+                    d.x = px[i] - d.width / 2; d.y = py[i] - d.width / 2
                 }
-
-                const col = palette()
-                const rgb = col[0] + "," + col[1] + "," + col[2]
-                const reach = 190 - 135 * blend   // how far a line may stretch
-                ctx.lineWidth = 1
+                core.width = radius * 3
+                core.height = radius * 3
+                core.x = cx - radius * 1.5
+                core.y = cy - radius * 1.5
 
                 // Lines: anything close, plus each point's two nearest neighbours so the
                 // network never falls apart however far the points drift.
-                const linked = {}
+                const reach = 150 - 95 * blend
+                const reach2 = reach * reach
+                adj.fill(0)
+                let used = 0
+                const put = (i, j, alpha) => {
+                    if (used >= maxLines) return
+                    const l = lines.itemAt(used++)
+                    const dx = px[j] - px[i], dy = py[j] - py[i]
+                    l.x = px[i]; l.y = py[i]
+                    l.width = Math.sqrt(dx * dx + dy * dy)
+                    l.rotation = Math.atan2(dy, dx) * 57.29578
+                    l.opacity = alpha
+                    l.visible = true
+                }
                 for (let i = 0; i < n; i++) {
-                    let m1 = -1, m2 = -1, d1 = 1e9, d2 = 1e9
+                    let m1 = -1, m2 = -1, d1 = 1e12, d2 = 1e12
                     for (let j = 0; j < n; j++) {
                         if (j === i) continue
                         const dx = px[i] - px[j], dy = py[i] - py[j]
-                        const d = Math.sqrt(dx * dx + dy * dy)
-                        if (d < reach && j > i) {
-                            ctx.strokeStyle = "rgba(" + rgb + "," + ((1 - d / reach) * 0.55).toFixed(3) + ")"
-                            ctx.beginPath(); ctx.moveTo(px[i], py[i]); ctx.lineTo(px[j], py[j]); ctx.stroke()
-                            linked[i + "-" + j] = true
+                        const d = dx * dx + dy * dy
+                        if (d < reach2 && j > i) {
+                            put(i, j, (1 - Math.sqrt(d) / reach) * 0.8)
+                            adj[i * n + j] = 1
                         }
                         if (d < d1) { d2 = d1; m2 = m1; d1 = d; m1 = j }
                         else if (d < d2) { d2 = d; m2 = j }
                     }
                     for (const m of [m1, m2]) {
                         if (m < 0) continue
-                        const key = Math.min(i, m) + "-" + Math.max(i, m)
-                        if (linked[key]) continue
-                        linked[key] = true
-                        ctx.strokeStyle = "rgba(" + rgb + ",0.16)"
-                        ctx.beginPath(); ctx.moveTo(px[i], py[i]); ctx.lineTo(px[m], py[m]); ctx.stroke()
+                        const lo = Math.min(i, m), hi = Math.max(i, m)
+                        if (adj[lo * n + hi]) continue
+                        adj[lo * n + hi] = 1
+                        put(lo, hi, 0.3)
                     }
                 }
-
-                // Points, each with a faint glow.
-                for (let i = 0; i < n; i++) {
-                    const size = 2.0 + seedR[i] * 1.6
-                    ctx.fillStyle = "rgba(" + rgb + ",0.16)"
-                    ctx.beginPath(); ctx.arc(px[i], py[i], size * 3.2, 0, Math.PI * 2); ctx.fill()
-                    ctx.fillStyle = "rgba(245,230,255,0.95)"
-                    ctx.beginPath(); ctx.arc(px[i], py[i], size, 0, Math.PI * 2); ctx.fill()
-                }
-                if (blend > 0.5) {
-                    // A soft core, so the ball reads as one object.
-                    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 1.5)
-                    g.addColorStop(0, "rgba(" + rgb + "," + (0.30 * blend).toFixed(3) + ")")
-                    g.addColorStop(1, "rgba(" + rgb + ",0)")
-                    ctx.fillStyle = g
-                    ctx.beginPath(); ctx.arc(cx, cy, radius * 1.5, 0, Math.PI * 2); ctx.fill()
-                }
+                for (let k = used; k < lastLines; k++) lines.itemAt(k).visible = false
+                lastLines = used
             }
 
             Timer {
-                interval: 33
+                interval: root.ball ? 33 : 50
                 repeat: true
                 running: win.visible
-                onTriggered: canvas.requestPaint()
+                onTriggered: scene.step()
             }
         }
     }
