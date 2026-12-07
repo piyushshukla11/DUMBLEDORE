@@ -1453,6 +1453,39 @@ class _EnterDetector:
         self._armed = False
 
 
+_WARMING: dict[str, float | None] = {"last": None}
+
+
+def _warm_model_in_background(settings: Settings) -> None:
+    """Start loading the model while the user is still speaking, so the answer is not
+    delayed by loading it. Rate limited, silent on failure, never blocks."""
+    import contextlib
+    import threading
+    import time
+
+    minutes = settings.keep_model_loaded_minutes
+    if minutes <= 0 or settings.backend != "ollama":
+        return
+    now = time.monotonic()
+    last = _WARMING["last"]
+    if (
+        last is not None and now - last < min(minutes, 5) * 30
+    ):  # half the shortest keep time
+        return
+    _WARMING["last"] = now
+
+    def work() -> None:
+        async def go() -> None:
+            async with _make_client(settings) as client:
+                await client.warm_up(minutes)
+
+        # Warming is only a speed-up: any failure is ignored.
+        with contextlib.suppress(Exception):
+            _run(go())
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
     """What happens to one spoken request: instant requests need no model, the rest go to it."""
     from dumbledore.tools.web import known_sites
@@ -1575,6 +1608,8 @@ def voice_listen(
 
     def status(name: str) -> None:
         console.print(labels.get(name, name), markup=False)
+        if name in ("listening", "follow-up"):
+            _warm_model_in_background(settings)
         if name in ("listening", "follow-up") and settings.voice_sounds:
             from dumbledore.voice import earcons
 
@@ -1598,6 +1633,7 @@ def voice_listen(
                 silence_ms=settings.silence_ms,
                 max_seconds=settings.max_listen_seconds,
                 follow_up_seconds=0 if push_to_talk else settings.follow_up_seconds,
+                ack_after_seconds=settings.ack_after_seconds,
                 is_muted=lambda: is_muted(settings.data_dir),
                 on_status=status,
             )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import select
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from dumbledore.voice.tts import Playback, Speaker
 from dumbledore.voice.wake import WakeDetector, wait_for_wake
 
 MUTE_FILE = "voice.mute"
+FILLERS = ("One moment.", "On it.", "Let me check.")
 # Said by themselves, these end a conversation without asking the model anything.
 DISMISSALS = frozenset(
     {
@@ -122,6 +124,7 @@ class VoiceSession:
         silence_ms: int = 900,
         max_seconds: float = 20.0,
         follow_up_seconds: float = 0.0,
+        ack_after_seconds: float = 0.0,
         is_muted: Callable[[], bool] = lambda: False,
         should_stop: Callable[[], bool] = lambda: False,
         on_status: Callable[[str], None] = lambda _s: None,
@@ -136,6 +139,8 @@ class VoiceSession:
         self._silence_ms = silence_ms
         self._max_seconds = max_seconds
         self._follow_up_seconds = follow_up_seconds
+        self._ack_after = ack_after_seconds
+        self._acks = 0
         self._is_muted = is_muted
         self._should_stop = should_stop
         self._status = on_status
@@ -206,9 +211,21 @@ class VoiceSession:
         worker.start()
         interrupted = False
         self._detector.reset()
+        began = time.monotonic()
+        acked = False
         for frame in self._frames:
             if not worker.is_alive() and speech.idle:
                 break
+            # A slow answer: say something short so it is clear the request was heard.
+            if (
+                self._ack_after > 0
+                and not acked
+                and not speech.queued
+                and time.monotonic() - began >= self._ack_after
+            ):
+                acked = True
+                speech.say(FILLERS[self._acks % len(FILLERS)], filler=True)
+                self._acks += 1
             if self._should_stop():
                 break
             if not self._is_muted() and self._detector.process(frame):

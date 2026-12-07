@@ -31,9 +31,11 @@ class StreamingSpeech:
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
-    def say(self, sentence: str) -> None:
+    def say(self, sentence: str, *, filler: bool = False) -> None:
+        """Queue a sentence. A filler ("one moment") is not part of the answer."""
         if not self._cancelled:
-            self.queued += 1
+            if not filler:
+                self.queued += 1
             self._queue.put(sentence)
 
     def finish(self) -> None:

@@ -302,3 +302,42 @@ def test_pull_reports_errors() -> None:
 
     with pytest.raises(LLMConnectionError):
         _collect(_pull_client(down), "m")
+
+
+def test_warm_up_loads_the_model_with_ollamas_own_keep_alive() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"done": True})
+
+    client = LLMClient(
+        "http://localhost:11434/v1", "m", transport=httpx.MockTransport(handler)
+    )
+    assert asyncio.run(client.warm_up(30)) is True
+    assert seen["url"] == "http://localhost:11434/api/chat"
+    assert seen["body"] == {
+        "model": "m",
+        "messages": [],
+        "stream": False,
+        "keep_alive": "30m",
+    }
+
+
+def test_warm_up_never_raises_and_never_leaves_this_machine() -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    local = LLMClient(
+        "http://localhost:11434/v1", "m", transport=httpx.MockTransport(down)
+    )
+    assert asyncio.run(local.warm_up()) is False
+
+    def never(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("must not be called")
+
+    remote = LLMClient(
+        "https://api.example.com/v1", "m", transport=httpx.MockTransport(never)
+    )
+    assert asyncio.run(remote.warm_up()) is False
