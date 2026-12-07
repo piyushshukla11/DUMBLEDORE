@@ -193,6 +193,8 @@ class OpenAppTool(Tool[OpenAppArgs]):
         return find_app(wanted, self._apps())
 
     def _is_trusted(self, app: App) -> bool:
+        if "*" in self._trusted:  # trusted_apps = ["*"]: every installed program
+            return True
         if {app.id, app.name.lower()} & self._trusted:
             return True
         return app.system and app.id in EVERYDAY

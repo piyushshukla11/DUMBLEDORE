@@ -1498,6 +1498,62 @@ def _warm_model_in_background(settings: Settings) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+def _voice_prime_messages(
+    settings: Settings, allow_actions: bool, llm: Any
+) -> list[dict[str, str]]:
+    """The start of what a spoken request sends the model: its instructions, unchanged."""
+    from dumbledore.agent.loop import build_system_prompt
+    from dumbledore.assembly import build_registry
+
+    # Built with a real client: tools that use the model are only listed when there is one.
+    registry, _ = build_registry(
+        settings, llm, restricted=True, allow_actions=allow_actions
+    )
+    return [
+        {"role": "system", "content": build_system_prompt(registry, None, False)},
+        {"role": "user", "content": "hello"},
+    ]
+
+
+def _prime_voice_prompt(
+    settings: Settings, allow_actions: bool, make_client: Any = None
+) -> None:
+    """Have the model read its instructions now, in the background.
+
+    On a laptop without a graphics card, reading the roughly 2,000-token instructions is
+    most of the wait for a first answer (measured here: 113 s cold, 4 s once read). The
+    server keeps what it has read, so the first spoken request starts from there."""
+    import contextlib
+    import threading
+
+    from dumbledore.llm import LLMClient
+
+    if settings.keep_model_loaded_minutes <= 0:
+        return
+
+    def work() -> None:
+        async def go() -> None:
+            factory = make_client or (
+                lambda: LLMClient(
+                    base_url=settings.base_url,
+                    model=settings.model,
+                    timeout=max(settings.timeout, 600),
+                    temperature=settings.temperature,
+                    max_tokens=1,
+                )
+            )
+            async with factory() as client:
+                await client.warm_up(settings.keep_model_loaded_minutes)
+                await client.chat(
+                    _voice_prime_messages(settings, allow_actions, client)
+                )
+
+        with contextlib.suppress(Exception):  # only a speed-up
+            _run(go())
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
     """What happens to one spoken request: instant requests need no model, the rest go to it."""
     from dumbledore.tools.web import known_sites
@@ -1928,6 +1984,7 @@ def voice_listen(
     gate = _voice_gate(settings, console)
     transcriber = WhisperTranscriber(settings.whisper_model)
     _preload_models(transcriber, getattr(detector, "transcriber", None))
+    _prime_voice_prompt(settings, allow_actions)
     console.print(
         "Voice is on. The microphone only records after the wake word, and audio is never saved. "
         "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
