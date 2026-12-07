@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -118,16 +119,22 @@ def record_utterance(
     silence_ms: int = 900,
     max_seconds: float = 20.0,
     no_speech_seconds: float = 6.0,
+    on_speech: Callable[[], None] | None = None,
 ) -> tuple[bytes, Outcome]:
-    """Consume frames until one utterance is complete."""
+    """Consume frames until one utterance is complete. `on_speech` is called once, as
+    soon as speech is heard to start."""
     ep = Endpointer(
         silence_ms=silence_ms,
         max_seconds=max_seconds,
         no_speech_seconds=no_speech_seconds,
     )
+    announced = False
     for frame in frames:
         if ep.feed(frame):
             break
+        if on_speech is not None and not announced and ep.phase == Phase.SPEAKING:
+            announced = True
+            on_speech()
     else:
         # The source ended: keep whatever speech we have.
         if ep.phase == Phase.SPEAKING:

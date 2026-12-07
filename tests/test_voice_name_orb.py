@@ -22,6 +22,9 @@ from dumbledore.voice.namewake import NameDetector, find_name
         ("Dumbledor what's the weather", "what's the weather"),
         ("dumble door list the files", "list the files"),
         ("Dumbledore.", ""),
+        ("Dumberdoo.", ""),
+        ("double door.", ""),
+        ("dhamba doh", ""),
     ],
 )
 def test_the_name_is_found_however_it_is_spelled(said: str, after: str) -> None:
@@ -34,7 +37,6 @@ def test_the_name_is_found_however_it_is_spelled(said: str, after: str) -> None:
         "",
         "what time is it",
         "I was reading about the headmaster and then later Dumbledore came up",
-        "double door",
         "the bumblebee flew by",
     ],
 )
@@ -110,8 +112,9 @@ def test_orb_states(tmp_path: Path) -> None:
     target = tmp_path / "run" / "orb.state"
     for status, word in [
         ("waiting", "idle"),
-        ("listening", "listening"),
-        ("follow-up", "listening"),
+        ("listening", "ready"),
+        ("follow-up", "ready"),
+        ("hearing", "hearing"),
         ("thinking", "thinking"),
         ("speaking", "speaking"),
         ("heard nothing", "idle"),

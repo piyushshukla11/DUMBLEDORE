@@ -1429,12 +1429,14 @@ def voice_unmute() -> None:
 
 def _make_detector(settings: Settings) -> Any:
     if settings.wake_mode == "name":
-        from dumbledore.voice.namewake import NameDetector
+        from dumbledore.voice.namewake import NameDetector, load_aliases
 
         # The name is also given to the speech model as a hint, so it is spelled right.
         return NameDetector(
             WhisperTranscriber(settings.name_wake_model, prompt=settings.wake_name),
             name=settings.wake_name,
+            # Spellings this owner's voice produced when they ran `voice calibrate-name`.
+            aliases=load_aliases(settings.data_dir),
         )
     try:
         return OpenWakeWordDetector(
@@ -1660,6 +1662,69 @@ def voice_service(
     )
 
 
+def _preload_models(*transcribers: Any) -> None:
+    """Load the speech models in the background, so the first request is not slower."""
+    import contextlib
+    import threading
+
+    def work() -> None:
+        for t in transcribers:
+            if t is not None and hasattr(t, "warm"):
+                with contextlib.suppress(
+                    Exception
+                ):  # a real problem shows on first use
+                    t.warm()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _calibrate_name(settings: Settings, console: Console) -> None:
+    from dumbledore.voice import namewake
+
+    console.print(
+        f"Now say the name {settings.wake_name.capitalize()!r} six times, one at a time. "
+        "This teaches it how speech to text writes your voice saying it, so it is "
+        "recognised for you. Recordings are not kept.",
+        markup=False,
+        soft_wrap=True,
+    )
+    transcriber = WhisperTranscriber(
+        settings.name_wake_model, prompt=settings.wake_name
+    )
+    with MicSource() as mic:
+        found = namewake.calibrate(
+            mic.frames(),
+            transcriber,
+            settings.wake_name,
+            say=lambda t: console.print(t, markup=False),
+        )
+    if not found:
+        console.print(
+            "Nothing usable was heard, so nothing was saved. Try again in a quieter room.",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    path = namewake.save_aliases(settings.data_dir, found)
+    console.print(
+        f"Saved {len(found)} spelling(s) in {path}. Use `voice listen --show-heard` to check.",
+        markup=False,
+    )
+
+
+@voice_app.command("calibrate-name")
+def voice_calibrate_name() -> None:
+    """Teach it how your voice says the name, so the name is recognised for you."""
+    console = Console()
+    try:
+        _calibrate_name(load_settings(), console)
+    except AudioError as exc:
+        console.print(str(exc), markup=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    except KeyboardInterrupt:
+        console.print("Cancelled. Nothing was saved.")
+        raise typer.Exit(code=1) from None
+
+
 def _voice_gate(settings: Settings, console: Console) -> Any:
     """The voice lock, if a voice is enrolled. Fails closed: with a voiceprint but no way to
     check it, listening is refused rather than quietly accepting everyone."""
@@ -1744,6 +1809,16 @@ def voice_enroll(
         markup=False,
         soft_wrap=True,
     )
+    if settings.wake_mode == "name" and (
+        yes
+        or typer.confirm(
+            f"Also teach it your {settings.wake_name.capitalize()}?", default=True
+        )
+    ):
+        try:
+            _calibrate_name(settings, console)
+        except AudioError as exc:
+            console.print(str(exc), markup=False, soft_wrap=True)
     if min(scores) < settings.voice_match_threshold + 0.1:
         console.print(
             "Some samples were not very alike. A quieter room or a steadier voice and "
@@ -1811,21 +1886,36 @@ def voice_listen(
             else "Waiting for the wake word..."
         ),
         "listening": "MIC LIVE: listening to you now",
-        "follow-up": "MIC LIVE: listening for a follow-up (no wake word needed)",
+        "follow-up": 'MIC LIVE: still listening. Say "thank you" or "go away" when done.',
         "denied": "Access denied: that was not the enrolled voice.",
         "thinking": "Thinking...",
         "speaking": "Speaking...",
     }
 
+    last = {"name": ""}
+
     def status(name: str) -> None:
-        console.print(labels.get(name, name), markup=False)
+        repeated = name == last["name"]
+        last["name"] = name
+        if name == "hearing":
+            if settings.orb:
+                from dumbledore.voice import orb as orb_state
+
+                orb_state.publish(name)
+            return  # only the orb shows this; the terminal stays quiet
+        if not (repeated and name == "follow-up"):  # waiting again is not news
+            console.print(labels.get(name, name), markup=False)
         if settings.orb:
             from dumbledore.voice import orb as orb_state
 
             orb_state.publish(name)
         if name in ("listening", "follow-up"):
             _warm_model_in_background(settings)
-        if name in ("listening", "follow-up") and settings.voice_sounds:
+        if (
+            name in ("listening", "follow-up")
+            and not repeated
+            and settings.voice_sounds
+        ):
             from dumbledore.voice import earcons
 
             earcons.play("wake", settings.data_dir / "sounds")
@@ -1834,6 +1924,8 @@ def voice_listen(
     if show_heard and hasattr(detector, "on_heard"):
         detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
     gate = _voice_gate(settings, console)
+    transcriber = WhisperTranscriber(settings.whisper_model)
+    _preload_models(transcriber, getattr(detector, "transcriber", None))
     console.print(
         "Voice is on. The microphone only records after the wake word, and audio is never saved. "
         "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
@@ -1844,7 +1936,7 @@ def voice_listen(
             session = VoiceSession(
                 frames=mic.frames(),
                 detector=detector,
-                transcriber=WhisperTranscriber(settings.whisper_model),
+                transcriber=transcriber,
                 handler=handler,
                 stream_handler=handler,
                 verifier=gate.verify if gate else None,
@@ -1853,6 +1945,8 @@ def voice_listen(
                 max_seconds=settings.max_listen_seconds,
                 follow_up_seconds=0 if push_to_talk else settings.follow_up_seconds,
                 ack_after_seconds=settings.ack_after_seconds,
+                stay_active=settings.stay_active and not push_to_talk,
+                session_timeout_minutes=settings.session_timeout_minutes,
                 is_muted=lambda: is_muted(settings.data_dir),
                 on_status=status,
             )

@@ -67,7 +67,7 @@ def test_voice_settings_defaults_and_env(monkeypatch) -> None:
     monkeypatch.delenv("DUMBLEDORE_WAKE_WORD", raising=False)
     base = load_settings()
     assert base.wake_word == "hey_jarvis" and base.speak_replies is False
-    assert base.piper_model is None and base.silence_ms == 900
+    assert base.piper_model is None and base.silence_ms == 700
     monkeypatch.setenv("DUMBLEDORE_WAKE_WORD", "alexa")
     monkeypatch.setenv("DUMBLEDORE_PIPER_MODEL", "~/voices/en.onnx")
     monkeypatch.setenv("DUMBLEDORE_SPEAK_REPLIES", "true")
@@ -97,3 +97,9 @@ def test_speed_settings() -> None:
     s = Settings()
     assert s.ack_after_seconds == 1.5 and s.keep_model_loaded_minutes == 30.0
     assert Settings(keep_model_loaded_minutes=0).keep_model_loaded_minutes == 0
+
+
+def test_stay_active_settings() -> None:
+    s = Settings()
+    assert s.stay_active is True and s.session_timeout_minutes == 0
+    assert Settings(stay_active=False).stay_active is False

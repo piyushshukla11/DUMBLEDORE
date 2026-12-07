@@ -1,41 +1,73 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
-from dumbledore.voice.endpoint import Endpointer, Outcome
+from dumbledore.voice.endpoint import Endpointer, Outcome, record_utterance
 from dumbledore.voice.stt import Transcriber
 
 # The name must come at the start of what was said, so talk about the name does not wake it.
 MAX_WORDS_BEFORE = 3
 SIMILARITY = 0.75
+SOUND_SIMILARITY = 0.72
 MAX_PHRASE_SECONDS = 10.0
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z']+", text.lower().replace("’", "'"))
+    return re.findall(r"[a-z']+", text.lower().replace("\u2019", "'"))
 
 
-def find_name(text: str, name: str) -> tuple[bool, str]:
+def skeleton(word: str) -> str:
+    """The consonants of a word, which survive mishearing better than the vowels:
+    "dumbledore", "dumber door" and "double door" all keep a d, b/m, l or r, d, r."""
+    letters = re.sub(r"[^a-z]", "", word.lower()).replace("ph", "f")
+    letters = re.sub(r"[aeiouyhw]", "", letters)
+    return re.sub(r"(.)\1+", r"\1", letters)
+
+
+def normalise(text: str) -> str:
+    return " ".join(_words(text))
+
+
+def find_name(
+    text: str, name: str, aliases: frozenset[str] = frozenset()
+) -> tuple[bool, str]:
     """Is the name said near the start? Returns (heard, what came after it).
 
-    Speech to text spells an unusual name many ways ("dumble door", "dumbledor"),
-    so words are compared by similarity, singly and in pairs.
+    Speech to text spells an unusual name many ways, so a few ways of matching are
+    tried: the spellings the user's own voice produced when they calibrated, close
+    spelling, and close consonants.
     """
     target = name.lower()
+    target_skeleton = skeleton(target)
     spoken = text.split()
     words = _words(text)
-    best: tuple[float, int, int] | None = None  # (similarity, start, width)
+    best: tuple[float, int, int] | None = None  # (score, start, width)
     for i in range(min(MAX_WORDS_BEFORE + 1, len(words))):
-        for width in (1, 2):
+        for width in (1, 2, 3):
             part = "".join(words[i : i + width])
-            # The first two letters must agree: "double door" is not "dumbledore".
-            if len(part) < 4 or part[:2] != target[:2]:
+            if len(part) < 3:
                 continue
-            score = difflib.SequenceMatcher(None, part, target).ratio()
-            if score >= SIMILARITY and (best is None or score > best[0]):
+            spaced = " ".join(words[i : i + width])
+            score = 0.0
+            if spaced in aliases or part in aliases:
+                score = 1.0
+            elif width <= 2 and len(part) >= 4:
+                if part[:2] == target[:2]:
+                    spelling = difflib.SequenceMatcher(None, part, target).ratio()
+                    if spelling >= SIMILARITY:
+                        score = spelling
+                if part[0] == target[0] and len(skeleton(part)) >= 3:
+                    sound = difflib.SequenceMatcher(
+                        None, skeleton(part), target_skeleton
+                    ).ratio()
+                    if sound >= SOUND_SIMILARITY:
+                        score = max(score, sound)
+            if score and (best is None or score > best[0]):
                 best = (score, i, width)
     if best is None:
         return False, ""
@@ -65,7 +97,8 @@ class NameDetector:
 
     transcriber: Transcriber
     name: str = "dumbledore"
-    silence_ms: int = 600
+    silence_ms: int = 500
+    aliases: frozenset[str] = frozenset()  # spellings this user's voice produces
     carry: str = ""
     phrase_audio: bytes = b""  # what was said with the name, for the voice check
     last_heard: str = ""
@@ -97,11 +130,72 @@ class NameDetector:
         self.last_heard = text
         if self.on_heard is not None and text:
             self.on_heard(text)
-        heard, after = find_name(text, self.name)
+        heard, after = find_name(text, self.name, self.aliases)
         if heard:
             self.carry = after
             self.phrase_audio = audio
         return heard
 
 
-__all__ = ["NameDetector", "find_name"]
+ALIASES_FILE = "wake_aliases.json"
+
+
+def aliases_path(data_dir: Path) -> Path:
+    return Path(data_dir) / ALIASES_FILE
+
+
+def load_aliases(data_dir: Path) -> frozenset[str]:
+    try:
+        raw = json.loads(aliases_path(data_dir).read_text(encoding="utf-8"))
+        return frozenset(normalise(str(x)) for x in raw if str(x).strip())
+    except (OSError, ValueError, TypeError):
+        return frozenset()
+
+
+def save_aliases(data_dir: Path, aliases: set[str] | frozenset[str]) -> Path:
+    path = aliases_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.write_text(json.dumps(sorted(aliases)), encoding="utf-8")
+    return path
+
+
+def calibrate(
+    frames: Iterator[bytes],
+    transcriber: Transcriber,
+    name: str = "dumbledore",
+    *,
+    rounds: int = 6,
+    say: Callable[[str], object] = print,
+) -> set[str]:
+    """Hear the owner say the name a few times and remember how it was written down.
+
+    Speech to text writes the same voice the same wrong way again and again
+    ("Dumberdoo"), so remembering those spellings makes the name work for that voice.
+    """
+    found: set[str] = set()
+    letter = name.lower()[0]
+    for number in range(1, rounds + 1):
+        say(f"[{number}/{rounds}] Say just: {name.capitalize()}")
+        audio, outcome = record_utterance(frames, silence_ms=700, no_speech_seconds=8)
+        if outcome != Outcome.SPEECH:
+            say("I did not hear anything. Next one.")
+            continue
+        written = normalise(transcriber.transcribe(audio))
+        del audio  # the recording is never kept
+        if written and written[0] == letter and len(written.split()) <= 3:
+            found.add(written)
+            say(f"  heard as: {written}")
+        else:
+            say(f"  heard as: {written or '(nothing)'}  (not kept)")
+    return found
+
+
+__all__ = [
+    "NameDetector",
+    "aliases_path",
+    "calibrate",
+    "find_name",
+    "load_aliases",
+    "save_aliases",
+    "skeleton",
+]

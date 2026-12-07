@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import select
 import sys
 import threading
@@ -20,32 +21,117 @@ from dumbledore.voice.wake import WakeDetector, wait_for_wake
 
 MUTE_FILE = "voice.mute"
 FILLERS = ("One moment.", "On it.", "Let me check.")
-# Said by themselves, these end a conversation without asking the model anything.
-DISMISSALS = frozenset(
+# Skip the tail of the wake word itself so it is not heard as part of the request.
+AFTER_WAKE_SKIP_MS = 400.0
+# Words that end a conversation when they are all that was said. They may be mixed with
+# polite filler ("okay, thank you very much") but not with a request.
+CLOSERS = frozenset(
     {
         "thanks",
-        "thank you",
-        "that's all",
-        "that is all",
-        "stop",
-        "never mind",
-        "nevermind",
-        "cancel",
-        "goodbye",
+        "thank",
         "bye",
+        "goodbye",
+        "stop",
+        "cancel",
+        "dismiss",
+        "away",
+        "sleep",
+        "nevermind",
+        "close",
+        "hide",
+        "quit",
+        "done",
     }
 )
+CLOSING_PHRASES = (
+    "that's all",
+    "that is all",
+    "that will be all",
+    "that's it",
+    "all good",
+    "i'm good",
+    "i am good",
+    "never mind",
+    "go away",
+    "good night",
+    "see you",
+    "stand down",
+    "that's enough",
+    "no thank",
+)
+FILLER = frozenset(
+    [
+        "okay",
+        "ok",
+        "yes",
+        "yeah",
+        "no",
+        "nope",
+        "so",
+        "well",
+        "very",
+        "much",
+        "you",
+        "for",
+        "now",
+        "the",
+        "that's",
+        "that",
+        "is",
+        "all",
+        "will",
+        "be",
+        "i'm",
+        "im",
+        "i",
+        "am",
+        "good",
+        "fine",
+        "great",
+        "perfect",
+        "nice",
+        "please",
+        "jarvis",
+        "dumbledore",
+        "thanks",
+        "thank",
+        "it",
+        "nothing",
+        "else",
+        "more",
+        "go",
+        "to",
+        "a",
+        "bit",
+        "really",
+        "just",
+        "right",
+        "sir",
+        "buddy",
+        "my",
+        "friend",
+    ]
+)
+GOODBYE = "Goodbye."
 
 
 def is_dismissal(text: str) -> bool:
-    words = "".join(
-        c for c in text.lower().replace("\u2019", "'") if c.isalpha() or c in "' "
-    )
-    return " ".join(words.split()) in DISMISSALS
-
-
-# Skip the tail of the wake word itself so it is not heard as part of the request.
-AFTER_WAKE_SKIP_MS = 400.0
+    """Is this only a way of saying the conversation is over?"""
+    lowered = text.lower().replace("\u2019", "'")
+    words = re.findall(r"[a-z']+", lowered)
+    if not words or len(words) > 9:
+        return False
+    sentence = " ".join(words)
+    if not (
+        any(w in CLOSERS for w in words)
+        or any(phrase in sentence for phrase in CLOSING_PHRASES)
+    ):
+        return False
+    rest = [w for w in words if w not in FILLER and w not in CLOSERS]
+    for phrase in CLOSING_PHRASES:
+        if phrase in sentence:
+            rest = [w for w in rest if w not in phrase.split()]
+    return not rest
 
 
 def mute_path(data_dir: Path) -> Path:
@@ -126,6 +212,8 @@ class VoiceSession:
         max_seconds: float = 20.0,
         follow_up_seconds: float = 0.0,
         ack_after_seconds: float = 0.0,
+        stay_active: bool = False,
+        session_timeout_minutes: float = 0.0,
         is_muted: Callable[[], bool] = lambda: False,
         should_stop: Callable[[], bool] = lambda: False,
         on_status: Callable[[str], None] = lambda _s: None,
@@ -145,6 +233,9 @@ class VoiceSession:
         self._max_seconds = max_seconds
         self._follow_up_seconds = follow_up_seconds
         self._ack_after = ack_after_seconds
+        self._stay_active = stay_active
+        self._timeout = session_timeout_minutes * 60
+        self.active = False
         self._acks = 0
         self._is_muted = is_muted
         self._should_stop = should_stop
@@ -257,7 +348,10 @@ class VoiceSession:
             )
             if not heard_wake:
                 return None
-            self._skip(AFTER_WAKE_SKIP_MS)
+            # A spoken name ends with a pause, so nothing of it is left to skip.
+            if not hasattr(self._detector, "carry"):
+                self._skip(AFTER_WAKE_SKIP_MS)
+            self.active = True
 
         # With a spoken name, what came right after it is already the request.
         carry = "" if follow_up else str(getattr(self._detector, "carry", "") or "")
@@ -271,6 +365,7 @@ class VoiceSession:
             self._frames,
             silence_ms=self._silence_ms,
             max_seconds=self._max_seconds,
+            on_speech=lambda: self._status("hearing"),
             **({"no_speech_seconds": self._follow_up_seconds} if follow_up else {}),
         )
         if outcome == Outcome.NO_SPEECH or not audio:
@@ -300,7 +395,12 @@ class VoiceSession:
     def _respond(self, text: str, audio: bytes = b"") -> Turn:
         """Answer one request, given as text, and speak the reply."""
         if is_dismissal(text):
-            return Turn(text, "", False, dismissed=True)
+            self.active = False
+            spoken = False
+            if self._speaker is not None:
+                self._status("speaking")
+                spoken = self._speaker.speak(GOODBYE)
+            return Turn(text, GOODBYE if spoken else "", spoken, dismissed=True)
         if self._verifier is not None and not self._verifier(audio):
             return self._deny()
 
@@ -321,6 +421,7 @@ class VoiceSession:
         turns: list[Turn] = []
         self._resume = False
         follow_up = False
+        last_active = time.monotonic()
         while not self._should_stop() and (max_turns is None or len(turns) < max_turns):
             # After an interruption the wake word was just said: listen right away.
             turn = self.run_once(skip_wake=self._resume, follow_up=follow_up)
@@ -328,13 +429,24 @@ class VoiceSession:
                 break
             if not turn.timed_out:
                 turns.append(turn)
-            # After a real answer, stay open for a follow-up for a short while.
-            follow_up = (
-                self._follow_up_seconds > 0
-                and bool(turn.heard)
-                and bool(turn.reply)
-                and not turn.dismissed
-                and not turn.interrupted
-                and not turn.denied
-            )
+            if turn.heard or turn.reply:
+                last_active = time.monotonic()
+            if turn.dismissed:
+                follow_up = False
+            elif self._stay_active and self.active:
+                # Stay on screen and keep listening until told to go away. A stranger
+                # being denied does not end the owner's session.
+                follow_up = not (
+                    self._timeout > 0 and time.monotonic() - last_active > self._timeout
+                )
+                if not follow_up:
+                    self.active = False
+            else:
+                follow_up = (
+                    self._follow_up_seconds > 0
+                    and bool(turn.heard)
+                    and bool(turn.reply)
+                    and not turn.denied
+                    and not turn.interrupted
+                )
         return turns
