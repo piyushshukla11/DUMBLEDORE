@@ -196,3 +196,11 @@ def test_orb_file_ships_with_the_package() -> None:
 
     text = (resources.files("dumbledore.orb") / "orb.qml").read_text(encoding="utf-8")
     assert "dumbledore-orb" in text and "Quickshell" in text
+
+
+def test_the_orb_knows_every_state_the_session_can_publish() -> None:
+    from importlib import resources
+
+    text = (resources.files("dumbledore.orb") / "orb.qml").read_text(encoding="utf-8")
+    for word in set(orb.ORB_STATES.values()):
+        assert f'"{word}"' in text, word
