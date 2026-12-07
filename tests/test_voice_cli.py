@@ -263,7 +263,7 @@ def test_model_warming_is_rate_limited_and_can_be_switched_off(monkeypatch) -> N
             started.append(self.target)
 
     monkeypatch.setattr(threading, "Thread", FakeThread)
-    cli._WARMING["last"] = 0.0
+    cli._WARMING["last"] = None
     cli._warm_model_in_background(Settings(keep_model_loaded_minutes=0))
     cli._warm_model_in_background(Settings(backend="openai"))
     assert started == []

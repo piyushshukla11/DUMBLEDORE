@@ -1453,7 +1453,7 @@ class _EnterDetector:
         self._armed = False
 
 
-_WARMING = {"last": 0.0}
+_WARMING: dict[str, float | None] = {"last": None}
 
 
 def _warm_model_in_background(settings: Settings) -> None:
@@ -1467,7 +1467,10 @@ def _warm_model_in_background(settings: Settings) -> None:
     if minutes <= 0 or settings.backend != "ollama":
         return
     now = time.monotonic()
-    if now - _WARMING["last"] < min(minutes, 5) * 30:  # half the shortest keep time
+    last = _WARMING["last"]
+    if (
+        last is not None and now - last < min(minutes, 5) * 30
+    ):  # half the shortest keep time
         return
     _WARMING["last"] = now
 
