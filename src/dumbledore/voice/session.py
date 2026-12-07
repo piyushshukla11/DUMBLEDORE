@@ -11,7 +11,7 @@ from dumbledore.tools.base import Risk, Tool, ToolRegistry
 from dumbledore.voice.audio import FRAME_SAMPLES, frame_ms
 from dumbledore.voice.endpoint import Outcome, record_utterance
 from dumbledore.voice.stt import Transcriber
-from dumbledore.voice.tts import Speaker
+from dumbledore.voice.tts import Playback, Speaker
 from dumbledore.voice.wake import WakeDetector, wait_for_wake
 
 MUTE_FILE = "voice.mute"
@@ -76,6 +76,7 @@ class Turn:
     heard: str
     reply: str
     spoken: bool
+    interrupted: bool = False
 
 
 class VoiceSession:
@@ -105,24 +106,51 @@ class VoiceSession:
         self._is_muted = is_muted
         self._should_stop = should_stop
         self._status = on_status
+        self._resume = False
 
     def _skip(self, ms: float) -> None:
         for _ in range(int(ms / frame_ms(FRAME_SAMPLES))):
             if next(self._frames, None) is None:
                 return
 
-    def run_once(self) -> Turn | None:
-        self._status("waiting")
+    def _speak(self, reply: str) -> tuple[bool, bool]:
+        """Say the reply. Returns (spoken, interrupted).
+
+        The wake word is listened for while speaking, so saying it cuts the
+        voice off. Loudness is not used: the speaker's own sound would trigger it.
+        """
+        start = getattr(self._speaker, "start", None)
+        if start is None:
+            return self._speaker.speak(reply), False
+        playback: Playback | None = start(reply)
+        if playback is None:
+            return False, False
         self._detector.reset()
-        heard_wake = wait_for_wake(
-            self._frames,
-            self._detector,
-            is_muted=self._is_muted,
-            should_stop=self._should_stop,
-        )
-        if not heard_wake:
-            return None
-        self._skip(AFTER_WAKE_SKIP_MS)
+        for frame in self._frames:
+            if playback.done() or self._should_stop():
+                break
+            if not self._is_muted() and self._detector.process(frame):
+                playback.stop()
+                return True, True
+        else:
+            playback.stop()  # the audio source ended
+            return True, False
+        playback.stop() if self._should_stop() else playback.wait()
+        return True, False
+
+    def run_once(self, *, skip_wake: bool = False) -> Turn | None:
+        if not skip_wake:
+            self._status("waiting")
+            self._detector.reset()
+            heard_wake = wait_for_wake(
+                self._frames,
+                self._detector,
+                is_muted=self._is_muted,
+                should_stop=self._should_stop,
+            )
+            if not heard_wake:
+                return None
+            self._skip(AFTER_WAKE_SKIP_MS)
 
         self._status("listening")
         audio, outcome = record_utterance(
@@ -140,16 +168,19 @@ class VoiceSession:
             return Turn("", "", False)
 
         reply = self._handler(text)
-        spoken = False
+        spoken = interrupted = False
         if self._speaker is not None and reply:
             self._status("speaking")
-            spoken = self._speaker.speak(reply)
-        return Turn(text, reply, spoken)
+            spoken, interrupted = self._speak(reply)
+        self._resume = interrupted
+        return Turn(text, reply, spoken, interrupted)
 
     def run(self, max_turns: int | None = None) -> list[Turn]:
         turns: list[Turn] = []
+        self._resume = False
         while not self._should_stop() and (max_turns is None or len(turns) < max_turns):
-            turn = self.run_once()
+            # After an interruption the wake word was just said: listen right away.
+            turn = self.run_once(skip_wake=self._resume)
             if turn is None:
                 break
             turns.append(turn)
