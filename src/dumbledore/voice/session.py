@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import select
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,9 @@ from typing import Any
 
 from dumbledore.tools.base import Risk, Tool, ToolRegistry
 from dumbledore.voice.audio import FRAME_SAMPLES, frame_ms
+from dumbledore.voice.chunker import SentenceChunker
 from dumbledore.voice.endpoint import Outcome, record_utterance
+from dumbledore.voice.streaming import StreamingSpeech
 from dumbledore.voice.stt import Transcriber
 from dumbledore.voice.tts import Playback, Speaker
 from dumbledore.voice.wake import WakeDetector, wait_for_wake
@@ -95,11 +98,13 @@ class VoiceSession:
         is_muted: Callable[[], bool] = lambda: False,
         should_stop: Callable[[], bool] = lambda: False,
         on_status: Callable[[str], None] = lambda _s: None,
+        stream_handler: Callable[[str, Callable[[str], None]], str] | None = None,
     ) -> None:
         self._frames = frames
         self._detector = detector
         self._transcriber = transcriber
         self._handler = handler
+        self._stream_handler = stream_handler
         self._speaker = speaker
         self._silence_ms = silence_ms
         self._max_seconds = max_seconds
@@ -138,6 +143,56 @@ class VoiceSession:
         playback.stop() if self._should_stop() else playback.wait()
         return True, False
 
+    def _answer_while_speaking(self, text: str) -> tuple[str, bool, bool]:
+        """Work out the answer in the background and start speaking it as it arrives.
+
+        The microphone is read all the while, so the wake word still cuts the voice
+        off, and no old sound piles up while the model is thinking.
+        """
+        speech = StreamingSpeech(
+            self._speaker.start,  # type: ignore[union-attr]
+            on_first=lambda: self._status("speaking"),
+        )
+        chunker = SentenceChunker()
+        out: dict[str, str] = {}
+        cancelled = threading.Event()
+
+        def on_text(piece: str) -> None:
+            if not cancelled.is_set():
+                for sentence in chunker.feed(piece):
+                    speech.say(sentence)
+
+        def work() -> None:
+            try:
+                out["reply"] = self._stream_handler(text, on_text) or ""  # type: ignore[misc]
+            except Exception as exc:  # noqa: BLE001 - the voice loop must survive a failed request
+                out["reply"] = f"Sorry, that failed. {exc}"
+            if not cancelled.is_set():
+                for sentence in chunker.flush():
+                    speech.say(sentence)
+                if not speech.queued and out["reply"]:
+                    speech.say(out["reply"])  # nothing arrived piece by piece
+            speech.finish()
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        interrupted = False
+        self._detector.reset()
+        for frame in self._frames:
+            if not worker.is_alive() and speech.idle:
+                break
+            if self._should_stop():
+                break
+            if not self._is_muted() and self._detector.process(frame):
+                interrupted = True
+                break
+        cancelled.set()
+        if interrupted or self._should_stop():
+            speech.cancel()
+        worker.join()
+        speech.join()
+        return out.get("reply", ""), bool(speech.said), interrupted
+
     def run_once(self, *, skip_wake: bool = False) -> Turn | None:
         if not skip_wake:
             self._status("waiting")
@@ -166,6 +221,11 @@ class VoiceSession:
         if not text:
             self._status("could not make out any words")
             return Turn("", "", False)
+
+        if self._stream_handler is not None and hasattr(self._speaker, "start"):
+            reply, spoken, interrupted = self._answer_while_speaking(text)
+            self._resume = interrupted
+            return Turn(text, reply, spoken, interrupted)
 
         reply = self._handler(text)
         spoken = interrupted = False

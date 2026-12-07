@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -333,6 +334,7 @@ async def _ask_with_client(
     stream: bool = False,
     can_escalate: bool = False,
     handoff: str | None = None,
+    on_token: Callable[[str], None] | None = None,
 ) -> AgentResult:
     from dumbledore.agent.loop import run_agent
     from dumbledore.assembly import build_registry, memory_context
@@ -391,7 +393,7 @@ async def _ask_with_client(
         approve=approve,
         on_event=lambda event: _print_tool_event(console, event),
         on_plan=lambda plan: _print_plan(console, plan),
-        on_token=_token_printer(console) if stream else None,
+        on_token=on_token or (_token_printer(console) if stream else None),
         can_escalate=can_escalate,
         handoff=handoff,
         constrain=settings.constrain_tools,
@@ -1456,7 +1458,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
     from dumbledore.tools.web import known_sites
     from dumbledore.voice import earcons
 
-    def handler(text: str) -> str:
+    def handler(text: str, on_token: Callable[[str], None] | None = None) -> str:
         console.print(f"You said: {text}", markup=False)
         direct = None
         steps = None
@@ -1487,6 +1489,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
                     PrimedClient(client, steps) if steps else client,
                     voice=True,
                     allow_actions=allow_actions,
+                    on_token=on_token,
                 )
 
         try:
@@ -1589,6 +1592,7 @@ def voice_listen(
                 detector=detector,
                 transcriber=WhisperTranscriber(settings.whisper_model),
                 handler=handler,
+                stream_handler=handler,
                 speaker=speaker,
                 silence_ms=settings.silence_ms,
                 max_seconds=settings.max_listen_seconds,
