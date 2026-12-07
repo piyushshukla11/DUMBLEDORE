@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from dumbledore.voice.endpoint import Endpointer, Outcome
@@ -66,7 +67,9 @@ class NameDetector:
     name: str = "dumbledore"
     silence_ms: int = 600
     carry: str = ""
+    phrase_audio: bytes = b""  # what was said with the name, for the voice check
     last_heard: str = ""
+    on_heard: Callable[[str], None] | None = None
 
     def __post_init__(self) -> None:
         self._ep = self._fresh()
@@ -80,6 +83,7 @@ class NameDetector:
 
     def reset(self) -> None:
         self.carry = ""
+        self.phrase_audio = b""
         self._ep = self._fresh()
 
     def process(self, frame: bytes) -> bool:
@@ -88,11 +92,15 @@ class NameDetector:
         ep, self._ep = self._ep, self._fresh()
         if ep.outcome != Outcome.SPEECH:
             return False  # silence, or a speech too long to be someone addressing us
-        text = self.transcriber.transcribe(ep.audio())
+        audio = ep.audio()
+        text = self.transcriber.transcribe(audio)
         self.last_heard = text
+        if self.on_heard is not None and text:
+            self.on_heard(text)
         heard, after = find_name(text, self.name)
         if heard:
             self.carry = after
+            self.phrase_audio = audio
         return heard
 
 

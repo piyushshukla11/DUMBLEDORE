@@ -10,6 +10,7 @@ ORB_STATES = {
     "follow-up": "listening",
     "thinking": "thinking",
     "speaking": "speaking",
+    "denied": "denied",
 }
 
 
