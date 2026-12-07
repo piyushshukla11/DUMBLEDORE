@@ -1558,6 +1558,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
     """What happens to one spoken request: instant requests need no model, the rest go to it."""
     from dumbledore.tools.web import known_sites
     from dumbledore.voice import earcons
+    from dumbledore.voice.session import spoken_request
 
     def handler(text: str, on_token: Callable[[str], None] | None = None) -> str:
         console.print(f"You said: {text}", markup=False)
@@ -1585,7 +1586,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
             async with _make_client(settings) as client:
                 return await _ask_with_client(
                     settings,
-                    text,
+                    spoken_request(text),
                     console,
                     PrimedClient(client, steps) if steps else client,
                     voice=True,
