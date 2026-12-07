@@ -14,6 +14,7 @@ EXTRAS = {
     "voice": ("sounddevice", "numpy", "openwakeword", "faster-whisper"),
     "speech": ("piper-tts",),
     "phone": ("starlette", "uvicorn", "cryptography", "segno"),
+    "speaker": ("sherpa-onnx", "numpy"),
 }
 
 
@@ -26,6 +27,7 @@ def missing_packages(extra: str) -> str:
         "voice": "Voice needs",
         "speech": "Speaking needs",
         "phone": "The phone link needs",
+        "speaker": "Recognising your voice needs",
     }[extra]
     return (
         f"{what} extra packages that this copy of Dumbledore does not have. Install them with:\n"

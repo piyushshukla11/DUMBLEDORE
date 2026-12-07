@@ -1660,6 +1660,114 @@ def voice_service(
     )
 
 
+def _voice_gate(settings: Settings, console: Console) -> Any:
+    """The voice lock, if a voice is enrolled. Fails closed: with a voiceprint but no way to
+    check it, listening is refused rather than quietly accepting everyone."""
+    from dumbledore.voice import speaker as spk
+
+    if not settings.voice_lock:
+        return None
+    voiceprint = spk.Voiceprint.load(settings.data_dir)
+    if voiceprint is None:
+        return None
+    embedder = spk.SherpaEmbedder(spk.model_path(settings.data_dir))
+    try:
+        embedder.load()  # load now, so a problem shows up at start, not on the first request
+    except AudioError as exc:
+        console.print(
+            f"{exc}\nA voice is enrolled, so listening is refused until this is fixed "
+            "(or turn the lock off with voice_lock = false).",
+            markup=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1) from None
+    console.print(
+        "Voice lock is on: only the enrolled voice can give requests. "
+        'Anyone else hears "Access denied."',
+        markup=False,
+    )
+    return spk.VoiceGate(embedder, voiceprint, settings.voice_match_threshold)
+
+
+@voice_app.command("enroll")
+def voice_enroll(
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask first.")] = False,
+) -> None:
+    """Teach Dumbledore your voice, so only you can give it requests."""
+    from dumbledore.voice import speaker as spk
+
+    console = Console()
+    settings = load_settings()
+    existing = spk.Voiceprint.load(settings.data_dir)
+    console.print(
+        "You will read five short sentences aloud. Only a list of numbers describing "
+        "your voice is saved, in your Dumbledore data folder; the recordings are never "
+        "kept and nothing is uploaded. Find a quiet spot and use your normal voice, from "
+        "where you normally sit.",
+        markup=False,
+        soft_wrap=True,
+    )
+    if existing is not None:
+        console.print("A voice is already enrolled; this replaces it.", markup=False)
+    if not spk.model_path(settings.data_dir).is_file():
+        console.print(
+            "This needs a speaker model (about 26 MB) from the sherpa-onnx project on "
+            "GitHub. It is downloaded once and checked against a fixed checksum.",
+            markup=False,
+            soft_wrap=True,
+        )
+    if not yes and not typer.confirm("Continue?", default=True):
+        raise typer.Exit(code=1)
+    try:
+        model = spk.download_model(settings.data_dir)
+        embedder = spk.SherpaEmbedder(model)
+        embedder.load()
+        input("Press Enter when you are ready to start... ")
+        with MicSource() as mic:
+            print_, scores = spk.enroll(
+                mic.frames(), embedder, say=lambda t: console.print(t, markup=False)
+            )
+    except AudioError as exc:
+        console.print(str(exc), markup=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    except KeyboardInterrupt:
+        console.print("Cancelled. Nothing was saved.")
+        raise typer.Exit(code=1) from None
+    path = print_.save(settings.data_dir)
+    console.print(
+        f"Saved your voiceprint ({print_.samples} samples) in {path}.\n"
+        f"How closely each sample matched the others: "
+        + ", ".join(f"{x:.2f}" for x in scores)
+        + f"\nThe match needed to be let in is {settings.voice_match_threshold:.2f} "
+        "(voice_match_threshold). If you get denied too often, lower it a little; "
+        "if strangers get in, raise it.",
+        markup=False,
+        soft_wrap=True,
+    )
+    if min(scores) < settings.voice_match_threshold + 0.1:
+        console.print(
+            "Some samples were not very alike. A quieter room or a steadier voice and "
+            "running enroll again will work better.",
+            markup=False,
+            soft_wrap=True,
+        )
+
+
+@voice_app.command("forget")
+def voice_forget() -> None:
+    """Delete the enrolled voiceprint, so anyone's voice is accepted again."""
+    from dumbledore.voice import speaker as spk
+
+    settings = load_settings()
+    removed = spk.forget(settings.data_dir)
+    Console().print(
+        "Voiceprint deleted. Anyone can now give requests."
+        if removed
+        else "No voice was enrolled.",
+        markup=False,
+    )
+
+
 @voice_app.command("listen")
 def voice_listen(
     push_to_talk: Annotated[
@@ -1677,6 +1785,13 @@ def voice_listen(
     ] = False,
     speak: Annotated[
         bool, typer.Option("--speak", help="Say replies aloud (or set speak_replies).")
+    ] = False,
+    show_heard: Annotated[
+        bool,
+        typer.Option(
+            "--show-heard",
+            help="Name mode: print what was heard, to find out why the name is missed.",
+        ),
     ] = False,
 ) -> None:
     """Wait for the wake word, then answer spoken requests."""
@@ -1697,6 +1812,7 @@ def voice_listen(
         ),
         "listening": "MIC LIVE: listening to you now",
         "follow-up": "MIC LIVE: listening for a follow-up (no wake word needed)",
+        "denied": "Access denied: that was not the enrolled voice.",
         "thinking": "Thinking...",
         "speaking": "Speaking...",
     }
@@ -1715,6 +1831,9 @@ def voice_listen(
             earcons.play("wake", settings.data_dir / "sounds")
 
     detector = _EnterDetector() if push_to_talk else _make_detector(settings)
+    if show_heard and hasattr(detector, "on_heard"):
+        detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
+    gate = _voice_gate(settings, console)
     console.print(
         "Voice is on. The microphone only records after the wake word, and audio is never saved. "
         "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
@@ -1728,6 +1847,7 @@ def voice_listen(
                 transcriber=WhisperTranscriber(settings.whisper_model),
                 handler=handler,
                 stream_handler=handler,
+                verifier=gate.verify if gate else None,
                 speaker=speaker,
                 silence_ms=settings.silence_ms,
                 max_seconds=settings.max_listen_seconds,

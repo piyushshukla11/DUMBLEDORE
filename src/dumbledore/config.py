@@ -61,6 +61,9 @@ class Settings(BaseModel):
     name_wake_model: str = "tiny.en"
     # Show the purple orb while listening, thinking and speaking (needs quickshell).
     orb: bool = True
+    # When a voice is enrolled (`dumbledore voice enroll`), only that voice may give requests.
+    voice_lock: bool = True
+    voice_match_threshold: float = Field(default=0.70, ge=0.2, le=0.95)
     speak_replies: bool = False
     piper_model: Path | None = None
     silence_ms: int = Field(default=900, ge=200, le=5000)
@@ -202,6 +205,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_WAKE_NAME": "wake_name",
         "DUMBLEDORE_NAME_WAKE_MODEL": "name_wake_model",
         "DUMBLEDORE_ORB": "orb",
+        "DUMBLEDORE_VOICE_LOCK": "voice_lock",
+        "DUMBLEDORE_VOICE_MATCH_THRESHOLD": "voice_match_threshold",
         "DUMBLEDORE_SPEAK_REPLIES": "speak_replies",
         "DUMBLEDORE_PIPER_MODEL": "piper_model",
         "DUMBLEDORE_SILENCE_MS": "silence_ms",

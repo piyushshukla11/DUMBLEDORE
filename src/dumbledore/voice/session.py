@@ -107,6 +107,7 @@ class Turn:
     spoken: bool
     interrupted: bool = False
     timed_out: bool = False  # a follow-up window passed with nothing said
+    denied: bool = False  # not the enrolled voice
     dismissed: bool = False  # "thanks", "stop": the conversation is over
 
 
@@ -129,12 +130,16 @@ class VoiceSession:
         should_stop: Callable[[], bool] = lambda: False,
         on_status: Callable[[str], None] = lambda _s: None,
         stream_handler: Callable[[str, Callable[[str], None]], str] | None = None,
+        verifier: Callable[[bytes], bool] | None = None,
+        denied_message: str = "Access denied.",
     ) -> None:
         self._frames = frames
         self._detector = detector
         self._transcriber = transcriber
         self._handler = handler
         self._stream_handler = stream_handler
+        self._verifier = verifier
+        self._denied_message = denied_message
         self._speaker = speaker
         self._silence_ms = silence_ms
         self._max_seconds = max_seconds
@@ -258,7 +263,8 @@ class VoiceSession:
         carry = "" if follow_up else str(getattr(self._detector, "carry", "") or "")
         if carry:
             self._status("thinking")
-            return self._respond(carry)
+            phrase = bytes(getattr(self._detector, "phrase_audio", b"") or b"")
+            return self._respond(carry, phrase)
 
         self._status("follow-up" if follow_up else "listening")
         audio, outcome = record_utterance(
@@ -275,16 +281,28 @@ class VoiceSession:
 
         self._status("thinking")
         text = self._transcriber.transcribe(audio)
-        del audio  # the recording is never kept
         if not text:
             self._status("could not make out any words")
             return Turn("", "", False)
-        return self._respond(text)
+        return self._respond(text, audio)  # the recording is never kept
 
-    def _respond(self, text: str) -> Turn:
+    def _deny(self) -> Turn:
+        """Someone other than the enrolled voice asked for something."""
+        self._status("denied")
+        spoken = False
+        if self._speaker is not None:
+            spoken = self._speaker.speak(self._denied_message)
+        else:
+            time.sleep(1.0)  # long enough for the orb to show it
+        # Nothing the stranger said is kept or shown.
+        return Turn("", self._denied_message, spoken, denied=True)
+
+    def _respond(self, text: str, audio: bytes = b"") -> Turn:
         """Answer one request, given as text, and speak the reply."""
         if is_dismissal(text):
             return Turn(text, "", False, dismissed=True)
+        if self._verifier is not None and not self._verifier(audio):
+            return self._deny()
 
         if self._stream_handler is not None and hasattr(self._speaker, "start"):
             reply, spoken, interrupted = self._answer_while_speaking(text)
@@ -317,5 +335,6 @@ class VoiceSession:
                 and bool(turn.reply)
                 and not turn.dismissed
                 and not turn.interrupted
+                and not turn.denied
             )
         return turns

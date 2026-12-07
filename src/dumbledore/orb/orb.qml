@@ -20,7 +20,7 @@ ShellRoot {
         onFileChanged: reload()
         onLoaded: {
             const word = text().trim()
-            root.mode = ["listening", "thinking", "speaking"].indexOf(word) >= 0 ? word : "idle"
+            root.mode = ["listening", "thinking", "speaking", "denied"].indexOf(word) >= 0 ? word : "idle"
         }
         onLoadFailed: root.mode = "idle"
     }
@@ -78,8 +78,8 @@ ShellRoot {
                         centerX: 190; centerY: 190
                         centerRadius: 190
                         focalX: 190; focalY: 190
-                        GradientStop { position: 0.0; color: root.mode === "thinking" ? "#cc9d4edd" : "#cc7b2ff7" }
-                        GradientStop { position: 0.5; color: "#667b2ff7" }
+                        GradientStop { position: 0.0; color: root.mode === "denied" ? "#ccdc2626" : root.mode === "thinking" ? "#cc9d4edd" : "#cc7b2ff7" }
+                        GradientStop { position: 0.5; color: root.mode === "denied" ? "#66dc2626" : "#667b2ff7" }
                         GradientStop { position: 1.0; color: "#007b2ff7" }
                     }
                     PathAngleArc {
@@ -133,10 +133,10 @@ ShellRoot {
                         centerX: 78; centerY: 70
                         centerRadius: 120
                         focalX: 70; focalY: 56
-                        GradientStop { position: 0.0; color: "#f3e8ff" }
-                        GradientStop { position: 0.25; color: "#c084fc" }
-                        GradientStop { position: 0.65; color: "#7e22ce" }
-                        GradientStop { position: 1.0; color: "#2e1065" }
+                        GradientStop { position: 0.0; color: root.mode === "denied" ? "#fee2e2" : "#f3e8ff" }
+                        GradientStop { position: 0.25; color: root.mode === "denied" ? "#f87171" : "#c084fc" }
+                        GradientStop { position: 0.65; color: root.mode === "denied" ? "#b91c1c" : "#7e22ce" }
+                        GradientStop { position: 1.0; color: root.mode === "denied" ? "#450a0a" : "#2e1065" }
                     }
                     PathAngleArc {
                         centerX: 100; centerY: 100
