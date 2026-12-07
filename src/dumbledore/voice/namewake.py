@@ -3,11 +3,13 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from dumbledore.voice.endpoint import Endpointer, Outcome, record_utterance
+from dumbledore.voice.audio import frame_ms, rms_db
+from dumbledore.voice.endpoint import Outcome, record_utterance
 from dumbledore.voice.stt import Transcriber
 
 # The name must come at the start of what was said, so talk about the name does not wake it.
@@ -85,6 +87,94 @@ def _after(spoken: list[str], count: int) -> str:
     return ""
 
 
+class PhraseSegmenter:
+    """Cuts a stream of frames into spoken phrases, by loudness.
+
+    The room's background level is tracked continuously from recent quiet frames and is
+    never restarted, so a phrase that begins at any moment (even right after the last
+    one) is heard from its very first sound. A few frames from before the speech was
+    noticed are kept, so the start of a word is not clipped.
+    """
+
+    def __init__(
+        self,
+        silence_ms: int = 500,
+        max_seconds: float = MAX_PHRASE_SECONDS,
+        min_speech_ms: int = 160,
+        pre_roll_frames: int = 6,
+        margin_db: float = 12.0,
+        min_threshold_db: float = -45.0,
+        max_threshold_db: float = -25.0,
+    ) -> None:
+        self.silence_ms = silence_ms
+        self.max_ms = max_seconds * 1000
+        self.min_speech_ms = min_speech_ms
+        self.margin_db = margin_db
+        self.min_threshold_db = min_threshold_db
+        self.max_threshold_db = max_threshold_db
+        self._pre_roll: deque[bytes] = deque(maxlen=pre_roll_frames)
+        self._floor: deque[float] = deque(maxlen=40)  # about three seconds of quiet
+        self._audio: list[bytes] = []
+        self._speaking = False
+        self._holding = False  # after a phrase that ran on: wait for a real pause
+        self._loud_ms = 0.0
+        self._quiet_ms = 0.0
+        self._elapsed_ms = 0.0
+
+    @property
+    def threshold_db(self) -> float:
+        if not self._floor:
+            return self.min_threshold_db
+        middle = sorted(self._floor)[len(self._floor) // 2]
+        return min(
+            self.max_threshold_db, max(self.min_threshold_db, middle + self.margin_db)
+        )
+
+    def reset(self) -> None:
+        """Forget any phrase in progress. The room's noise level is kept."""
+        self._pre_roll.clear()
+        self._audio = []
+        self._speaking = False
+        self._holding = False
+        self._loud_ms = self._quiet_ms = self._elapsed_ms = 0.0
+
+    def feed(self, frame: bytes) -> bytes | None:
+        """Add a frame. Returns a finished phrase, or None."""
+        step = frame_ms(len(frame) // 2)
+        level = rms_db(frame)
+        loud = level > self.threshold_db
+        if self._holding:
+            self._quiet_ms = 0.0 if loud else self._quiet_ms + step
+            if self._quiet_ms >= self.silence_ms:
+                self._holding = False
+                self._quiet_ms = 0.0
+            return None
+        if not self._speaking:
+            if not loud:
+                self._floor.append(level)  # only quiet frames teach the floor
+            self._pre_roll.append(frame)
+            self._loud_ms = self._loud_ms + step if loud else 0.0
+            if self._loud_ms >= self.min_speech_ms:
+                self._speaking = True
+                self._audio = list(self._pre_roll)
+                self._quiet_ms = 0.0
+                self._elapsed_ms = step * len(self._audio)
+            return None
+        self._audio.append(frame)
+        self._elapsed_ms += step
+        self._quiet_ms = 0.0 if loud else self._quiet_ms + step
+        if self._quiet_ms >= self.silence_ms:
+            audio = b"".join(self._audio)
+            self.reset()
+            return audio
+        if self._elapsed_ms >= self.max_ms:
+            # Too long to be someone addressing us. Ignore the rest until they pause, so
+            # the middle of a long speech is not mistaken for a new phrase.
+            self.reset()
+            self._holding = True
+        return None
+
+
 @dataclass
 class NameDetector:
     """Wakes on a spoken name instead of a trained wake word.
@@ -105,27 +195,17 @@ class NameDetector:
     on_heard: Callable[[str], None] | None = None
 
     def __post_init__(self) -> None:
-        self._ep = self._fresh()
-
-    def _fresh(self) -> Endpointer:
-        return Endpointer(
-            silence_ms=self.silence_ms,
-            max_seconds=MAX_PHRASE_SECONDS,
-            no_speech_seconds=2.0,
-        )
+        self._seg = PhraseSegmenter(silence_ms=self.silence_ms)
 
     def reset(self) -> None:
         self.carry = ""
         self.phrase_audio = b""
-        self._ep = self._fresh()
+        self._seg.reset()
 
     def process(self, frame: bytes) -> bool:
-        if not self._ep.feed(frame):
+        audio = self._seg.feed(frame)
+        if audio is None:
             return False
-        ep, self._ep = self._ep, self._fresh()
-        if ep.outcome != Outcome.SPEECH:
-            return False  # silence, or a speech too long to be someone addressing us
-        audio = ep.audio()
         text = self.transcriber.transcribe(audio)
         self.last_heard = text
         if self.on_heard is not None and text:
@@ -192,6 +272,7 @@ def calibrate(
 
 __all__ = [
     "NameDetector",
+    "PhraseSegmenter",
     "aliases_path",
     "calibrate",
     "find_name",

@@ -1433,7 +1433,9 @@ def _make_detector(settings: Settings) -> Any:
 
         # The name is also given to the speech model as a hint, so it is spelled right.
         return NameDetector(
-            WhisperTranscriber(settings.name_wake_model, prompt=settings.wake_name),
+            WhisperTranscriber(
+                settings.name_wake_model, prompt=settings.wake_name, vad=False
+            ),
             name=settings.wake_name,
             # Spellings this owner's voice produced when they ran `voice calibrate-name`.
             aliases=load_aliases(settings.data_dir),

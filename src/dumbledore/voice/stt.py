@@ -40,9 +40,11 @@ class WhisperTranscriber:
         *,
         local_only: bool = True,
         prompt: str | None = None,
+        vad: bool = True,
     ) -> None:
         self.model_name = model
         self._prompt = prompt  # a hint for unusual words, such as a name
+        self._vad = vad  # off for short phrases that were already cut out by loudness
         self._local_only = local_only
         self._model: Any = None
 
@@ -84,7 +86,7 @@ class WhisperTranscriber:
         segments, _info = self._load().transcribe(
             audio,
             beam_size=1,
-            vad_filter=True,
+            vad_filter=self._vad,
             condition_on_previous_text=False,
             initial_prompt=self._prompt,
         )

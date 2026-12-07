@@ -215,3 +215,71 @@ def test_the_orb_is_told_when_you_start_speaking() -> None:
     session, statuses = make(stream(WAKE, noise(500), tone(1000), noise(1500)))
     session.run_once()
     assert statuses.index("hearing") < statuses.index("thinking")
+
+
+def feed_frames(seg, pcm: bytes) -> list[bytes]:
+    out = []
+    for frame in split_frames(pcm):
+        done = seg.feed(frame)
+        if done is not None:
+            out.append(done)
+    return out
+
+
+def test_a_phrase_that_starts_right_away_is_heard_from_its_first_sound() -> None:
+    """The old detector re-measured the room every two seconds and after each phrase;
+    speech that began in that window was taken for background noise and clipped."""
+    from dumbledore.voice.namewake import PhraseSegmenter
+
+    seg = PhraseSegmenter()
+    speech = tone(1000)
+    for lead in (0, 80, 160, 2000, 2080, 4000):  # milliseconds of quiet before speaking
+        phrases = (
+            feed_frames(seg, noise(lead) + speech + noise(1200))
+            if lead
+            else feed_frames(seg, speech + noise(1200))
+        )
+        assert len(phrases) == 1, lead
+        assert len(phrases[0]) >= len(speech), lead  # nothing of the speech was cut off
+
+
+def test_the_room_noise_level_is_kept_between_phrases() -> None:
+    from dumbledore.voice.namewake import PhraseSegmenter
+
+    seg = PhraseSegmenter()
+    feed_frames(seg, noise(1500) + tone(800) + noise(1200))
+    learned = seg.threshold_db
+    seg.reset()  # between phrases, as the session does before waiting for the name
+    assert seg.threshold_db == learned
+
+
+def test_two_phrases_in_a_row_are_both_found() -> None:
+    from dumbledore.voice.namewake import PhraseSegmenter
+
+    seg = PhraseSegmenter()
+    both = noise(600) + tone(900) + noise(900) + tone(900) + noise(900)
+    assert len(feed_frames(seg, both)) == 2
+
+
+def test_a_phrase_that_never_ends_is_dropped() -> None:
+    from dumbledore.voice.namewake import PhraseSegmenter
+
+    seg = PhraseSegmenter(max_seconds=2)
+    assert feed_frames(seg, noise(500) + tone(6000)) == []
+    assert len(feed_frames(seg, noise(1200) + tone(800) + noise(1200))) == 1
+
+
+def test_the_name_detector_hands_the_whole_phrase_to_speech_to_text() -> None:
+    from dumbledore.voice.namewake import NameDetector
+
+    seen: list[int] = []
+
+    class Spy:
+        def transcribe(self, pcm: bytes) -> str:
+            seen.append(len(pcm))
+            return "dumbledore open the browser"
+
+    det = NameDetector(Spy())
+    speech = tone(1200)
+    woke = [det.process(f) for f in split_frames(noise(100) + speech + noise(1200))]
+    assert any(woke) and seen and seen[0] >= len(speech)
