@@ -1427,7 +1427,15 @@ def voice_unmute() -> None:
     Console().print("Microphone unmuted.")
 
 
-def _make_detector(settings: Settings) -> OpenWakeWordDetector:
+def _make_detector(settings: Settings) -> Any:
+    if settings.wake_mode == "name":
+        from dumbledore.voice.namewake import NameDetector
+
+        # The name is also given to the speech model as a hint, so it is spelled right.
+        return NameDetector(
+            WhisperTranscriber(settings.name_wake_model, prompt=settings.wake_name),
+            name=settings.wake_name,
+        )
     try:
         return OpenWakeWordDetector(
             settings.wake_word, settings.wake_threshold, model_path=settings.wake_model
@@ -1543,6 +1551,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
 _VOICE_UNIT = """[Unit]
 Description=Dumbledore voice assistant
 After=graphical-session.target sound.target
+PartOf=graphical-session.target
 
 [Service]
 ExecStart={exe} voice listen
@@ -1550,21 +1559,101 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
+"""
+
+_ORB_UNIT = """[Unit]
+Description=Dumbledore orb (shows while the assistant listens, thinks and speaks)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart={exe} orb
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
 """
 
 
+def install_user_units(
+    exe: str,
+    *,
+    start_voice: bool,
+    unit_dir: Path | None = None,
+    runner: Any = None,
+) -> list[str]:
+    """Write the voice and orb units, enable both, and start the orb.
+
+    The microphone listener is only started now when `start_voice` is set;
+    otherwise it starts at the next login.
+    """
+    import subprocess
+
+    run = runner or subprocess.run
+    folder = unit_dir or Path.home() / ".config" / "systemd" / "user"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "dumbledore-voice.service").write_text(
+        _VOICE_UNIT.format(exe=exe), encoding="utf-8"
+    )
+    (folder / "dumbledore-orb.service").write_text(
+        _ORB_UNIT.format(exe=exe), encoding="utf-8"
+    )
+    steps = [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "enable", "dumbledore-voice", "dumbledore-orb"],
+        ["systemctl", "--user", "start", "dumbledore-orb"],
+    ]
+    if start_voice:
+        steps.append(["systemctl", "--user", "start", "dumbledore-voice"])
+    problems: list[str] = []
+    for step in steps:
+        done = run(step, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            problems.append(f"{' '.join(step)}: {(done.stderr or '').strip()}")
+    return problems
+
+
 @voice_app.command("service")
-def voice_service() -> None:
-    """Print a systemd user unit that keeps the voice assistant listening in the background."""
+def voice_service(
+    install: Annotated[
+        bool,
+        typer.Option(
+            "--install", help="Write the units, enable them and start the orb."
+        ),
+    ] = False,
+    start: Annotated[
+        bool,
+        typer.Option(
+            "--start", help="With --install: also start the microphone listener now."
+        ),
+    ] = False,
+) -> None:
+    """Keep the voice assistant and its orb running in the background from login on."""
     import shutil
 
     exe = shutil.which("dumbledore") or "dumbledore"
     console = Console(emoji=False)
+    if install:
+        problems = install_user_units(exe, start_voice=start)
+        for problem in problems:
+            console.print(f"Problem: {problem}", markup=False)
+        console.print(
+            "Installed. The assistant and the orb start at every login."
+            + (
+                ""
+                if start
+                else " Start the listener now with: systemctl --user start dumbledore-voice"
+            ),
+            markup=False,
+        )
+        raise typer.Exit(code=1 if problems else 0)
     console.print(_VOICE_UNIT.format(exe=exe), markup=False, highlight=False)
     console.print(
         "Save it as ~/.config/systemd/user/dumbledore-voice.service, then run:\n"
         "  systemctl --user enable --now dumbledore-voice\n"
+        "Or let this do it all, with the orb too: `dumbledore voice service --install`.\n"
         "Mute it any time with `dumbledore voice mute`. Anything that needs approval still "
         "waits for the keyboard, so a background assistant cannot be talked into risky actions.",
         markup=False,
@@ -1599,7 +1688,13 @@ def voice_listen(
     handler = _voice_handler(settings, console, allow_actions)
 
     labels = {
-        "waiting": "Waiting for the wake word..." if not push_to_talk else "Ready.",
+        "waiting": (
+            "Ready."
+            if push_to_talk
+            else f"Waiting for the name {settings.wake_name!r}..."
+            if settings.wake_mode == "name"
+            else "Waiting for the wake word..."
+        ),
         "listening": "MIC LIVE: listening to you now",
         "follow-up": "MIC LIVE: listening for a follow-up (no wake word needed)",
         "thinking": "Thinking...",
@@ -1608,6 +1703,10 @@ def voice_listen(
 
     def status(name: str) -> None:
         console.print(labels.get(name, name), markup=False)
+        if settings.orb:
+            from dumbledore.voice import orb as orb_state
+
+            orb_state.publish(name)
         if name in ("listening", "follow-up"):
             _warm_model_in_background(settings)
         if name in ("listening", "follow-up") and settings.voice_sounds:
@@ -1643,6 +1742,31 @@ def voice_listen(
         raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         console.print("Stopped listening.")
+    finally:
+        if settings.orb:
+            from dumbledore.voice import orb as orb_state
+
+            orb_state.publish("idle")
+
+
+@app.command()
+def orb() -> None:
+    """Run the purple orb that shows while the assistant listens, thinks and speaks."""
+    import os
+    import shutil
+    from importlib import resources
+
+    console = Console()
+    quickshell = shutil.which("quickshell")
+    if quickshell is None:
+        console.print(
+            "The orb needs quickshell (a Wayland desktop shell toolkit). "
+            "On Arch: sudo pacman -S quickshell",
+            markup=False,
+        )
+        raise typer.Exit(code=1)
+    qml = resources.files("dumbledore.orb") / "orb.qml"
+    os.execv(quickshell, [quickshell, "-p", str(qml)])
 
 
 @app.command()

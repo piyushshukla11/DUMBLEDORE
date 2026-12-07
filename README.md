@@ -304,7 +304,7 @@ A plugin sets `NAME`, `VERSION` and `DESCRIPTION` as plain strings and defines `
 
 ## Talking to it (voice only, no screen)
 
-Dumbledore can work like a voice assistant: say the wake word, say what you want, hear the answer. There is no on-screen character; it makes a short chime when it hears you and a low tone when something fails.
+Dumbledore can work like a voice assistant: say the wake word, say what you want, hear the answer. By default there is no on-screen character: it makes a short chime when it hears you and a low tone when something fails. If you have quickshell (a Wayland desktop shell toolkit), you can also have a purple orb: it fades in while Dumbledore listens, thinks and speaks and fades out when idle. It only reads a small state file, ignores the mouse, and never touches the microphone or the network. Run it with `dumbledore orb`; set `orb = false` to stop `voice listen` from driving it.
 
     pipx inject dumbledore sounddevice numpy openwakeword faster-whisper
     dumbledore voice setup      # downloads the speech and wake word models (the only voice step that uses the network)
@@ -323,6 +323,10 @@ With a voice set up, the answer is spoken sentence by sentence while the model i
 After an answer it keeps listening for follow-up questions for `follow_up_seconds` (6 by default) without needing the wake word again, and the screen says "MIC LIVE: listening for a follow-up". Say "thanks", "that's all" or "stop" to end the conversation early, or stay quiet and it goes back to waiting for the wake word. Set `follow_up_seconds = 0` to need the wake word every time; with `--push-to-talk` it is always off. This is the one time the microphone records without the wake word, so it is on screen and short.
 
 To feel quicker: when the wake word is heard (and when a follow-up window opens) Dumbledore asks Ollama to load the model and keep it loaded for `keep_model_loaded_minutes`, so loading overlaps with you speaking instead of delaying the answer. It does nothing for other servers or non-local addresses, and a failure is ignored. If an answer is still not ready after `ack_after_seconds`, it says a short "One moment." (0 turns that off). Plain requests such as "git status" are answered before either matters. These make waiting less awkward; they do not make the model itself faster. One measurement on a CPU-only laptop with `qwen2.5:3b` and a tiny prompt (a single run each, so only a rough guide): the first reply after the model was unloaded took 5.8 s cold, and 3.2 s when it had been warmed up first (the 4 s load then happens while you are speaking).
+
+**Saying a name instead of a wake word.** Set `wake_mode = "name"` and say "Dumbledore" (change it with `wake_name`). Nobody has trained a "Dumbledore" wake-word model, so in this mode whatever is spoken near the microphone is turned into text by a small speech model on this machine (`name_wake_model`, `tiny.en` by default) and checked for the name at the start of the sentence. This is a real difference from the default: the wake-word mode analyses sound without turning it into words, while name mode transcribes everything it hears, in memory only, and discards it; nothing is saved or sent anywhere. It also uses more processor time, and the name is noticed only after you pause, so it is slower than a trained wake word and can mishear. Words said in the same breath ("Dumbledore, open the browser") are used as the request, so there is no second wait. Silence is never transcribed, and `dumbledore voice mute` stops it at once.
+
+**Running all the time.** `dumbledore voice service --install` writes two systemd user units, enables both so they start at every login, and starts the orb. The microphone listener is not started by that; add `--start` to start it now, or run `systemctl --user start dumbledore-voice`. Check them with `systemctl --user status dumbledore-voice dumbledore-orb`.
 
 While it is speaking you can cut it off by saying the wake word again; it stops at once and listens for your next request without waiting for another wake word. Only the wake word interrupts, not loudness, because the speaker's own sound would trigger it. This is covered by tests with fake audio and has not been tried with a live microphone and speakers.
 
@@ -419,6 +423,10 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `max_listen_seconds` | `DUMBLEDORE_MAX_LISTEN_SECONDS` | `20` |
 | `follow_up_seconds` | `DUMBLEDORE_FOLLOW_UP_SECONDS` | `6` |
 | `ack_after_seconds` | `DUMBLEDORE_ACK_AFTER_SECONDS` | `1.5` |
+| `wake_mode` | `DUMBLEDORE_WAKE_MODE` | `word` (or `name`) |
+| `wake_name` | `DUMBLEDORE_WAKE_NAME` | `dumbledore` |
+| `name_wake_model` | `DUMBLEDORE_NAME_WAKE_MODEL` | `tiny.en` |
+| `orb` | `DUMBLEDORE_ORB` | `true` |
 | `keep_model_loaded_minutes` | `DUMBLEDORE_KEEP_MODEL_LOADED_MINUTES` | `30` |
 | `desktop_control` | `DUMBLEDORE_DESKTOP_CONTROL` | `false` |
 | `desktop_max_actions` | `DUMBLEDORE_DESKTOP_MAX_ACTIONS` | `20` |

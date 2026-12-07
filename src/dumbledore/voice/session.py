@@ -254,6 +254,12 @@ class VoiceSession:
                 return None
             self._skip(AFTER_WAKE_SKIP_MS)
 
+        # With a spoken name, what came right after it is already the request.
+        carry = "" if follow_up else str(getattr(self._detector, "carry", "") or "")
+        if carry:
+            self._status("thinking")
+            return self._respond(carry)
+
         self._status("follow-up" if follow_up else "listening")
         audio, outcome = record_utterance(
             self._frames,
@@ -273,6 +279,10 @@ class VoiceSession:
         if not text:
             self._status("could not make out any words")
             return Turn("", "", False)
+        return self._respond(text)
+
+    def _respond(self, text: str) -> Turn:
+        """Answer one request, given as text, and speak the reply."""
         if is_dismissal(text):
             return Turn(text, "", False, dismissed=True)
 

@@ -54,6 +54,13 @@ class Settings(BaseModel):
     wake_word: str = "hey_jarvis"
     wake_threshold: float = Field(default=0.5, gt=0, le=1)
     whisper_model: str = "base.en"
+    # "word": a trained wake word (default "hey jarvis"). "name": say a name such as
+    # "Dumbledore"; speech is turned into text on this machine to catch it.
+    wake_mode: Literal["word", "name"] = "word"
+    wake_name: str = Field(default="dumbledore", min_length=3, max_length=30)
+    name_wake_model: str = "tiny.en"
+    # Show the purple orb while listening, thinking and speaking (needs quickshell).
+    orb: bool = True
     speak_replies: bool = False
     piper_model: Path | None = None
     silence_ms: int = Field(default=900, ge=200, le=5000)
@@ -191,6 +198,10 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_WAKE_WORD": "wake_word",
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
         "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
+        "DUMBLEDORE_WAKE_MODE": "wake_mode",
+        "DUMBLEDORE_WAKE_NAME": "wake_name",
+        "DUMBLEDORE_NAME_WAKE_MODEL": "name_wake_model",
+        "DUMBLEDORE_ORB": "orb",
         "DUMBLEDORE_SPEAK_REPLIES": "speak_replies",
         "DUMBLEDORE_PIPER_MODEL": "piper_model",
         "DUMBLEDORE_SILENCE_MS": "silence_ms",
