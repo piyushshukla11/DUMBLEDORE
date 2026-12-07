@@ -34,8 +34,15 @@ def clean_transcript(text: str) -> str:
 class WhisperTranscriber:
     """faster-whisper running on this machine. Loaded on first use."""
 
-    def __init__(self, model: str = "base.en", *, local_only: bool = True) -> None:
+    def __init__(
+        self,
+        model: str = "base.en",
+        *,
+        local_only: bool = True,
+        prompt: str | None = None,
+    ) -> None:
         self.model_name = model
+        self._prompt = prompt  # a hint for unusual words, such as a name
         self._local_only = local_only
         self._model: Any = None
 
@@ -71,7 +78,11 @@ class WhisperTranscriber:
         audio = np.frombuffer(pcm[: len(pcm) - len(pcm) % 2], dtype=np.int16)
         audio = audio.astype(np.float32) / 32768.0
         segments, _info = self._load().transcribe(
-            audio, beam_size=1, vad_filter=True, condition_on_previous_text=False
+            audio,
+            beam_size=1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            initial_prompt=self._prompt,
         )
         return clean_transcript(" ".join(seg.text for seg in segments))
 
