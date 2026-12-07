@@ -295,3 +295,59 @@ def test_after_an_interruption_the_next_request_needs_no_wake_word() -> None:
     turns = session.run(max_turns=2)
     assert len(turns) == 2 and turns[0].interrupted
     assert statuses.count("waiting") == 1  # the second turn skipped the wait
+
+
+def conversation(*after_first: bytes):
+    return stream(WAKE, noise(500), tone(1000), noise(1500), *after_first)
+
+
+def test_a_follow_up_needs_no_wake_word() -> None:
+    frames = conversation(noise(300), tone(1000), noise(1500))
+    session, statuses = make(frames, follow_up_seconds=6.0)
+    turns = session.run(max_turns=2)
+    assert len(turns) == 2 and all(t.heard for t in turns)
+    assert statuses.count("waiting") == 1 and "follow-up" in statuses
+
+
+def test_silence_after_an_answer_goes_back_to_waiting() -> None:
+    frames = conversation(noise(7000), WAKE, noise(500), tone(1000), noise(1500))
+    session, statuses = make(frames, follow_up_seconds=2.0)
+    turns = session.run(max_turns=2)
+    assert len(turns) == 2 and not any(t.timed_out for t in turns)
+    assert statuses.count("waiting") == 2  # waited again after the quiet window
+
+
+def test_follow_up_is_off_by_default() -> None:
+    frames = conversation(noise(300), tone(1000), noise(1500))
+    session, statuses = make(frames)
+    session.run(max_turns=2)
+    assert "follow-up" not in statuses
+
+
+def test_thanks_ends_the_conversation_without_asking_the_model() -> None:
+    asked: list[str] = []
+    session, statuses = make(
+        conversation(noise(300), tone(1000), noise(1500)),
+        transcriber=SequenceSTT(["what time is it", "Thanks!"]),
+        handler=lambda t: asked.append(t) or "ten o'clock",
+        follow_up_seconds=6.0,
+    )
+    turns = session.run(max_turns=3)
+    assert asked == ["what time is it"]
+    assert turns[-1].dismissed and not turns[-1].reply
+    assert statuses[-1] == "waiting"  # no follow-up window after "thanks"
+
+
+class SequenceSTT:
+    def __init__(self, texts: list[str]) -> None:
+        self.texts = list(texts)
+
+    def transcribe(self, pcm: bytes) -> str:
+        return self.texts.pop(0) if self.texts else ""
+
+
+def test_dismissals_are_matched_loosely_but_not_inside_requests() -> None:
+    from dumbledore.voice.session import is_dismissal
+
+    assert is_dismissal("Thank you.") and is_dismissal("That’s all!")
+    assert not is_dismissal("stop the tests from running") and not is_dismissal("")

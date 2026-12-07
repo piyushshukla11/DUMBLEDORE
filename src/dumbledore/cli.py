@@ -1568,13 +1568,14 @@ def voice_listen(
     labels = {
         "waiting": "Waiting for the wake word..." if not push_to_talk else "Ready.",
         "listening": "MIC LIVE: listening to you now",
+        "follow-up": "MIC LIVE: listening for a follow-up (no wake word needed)",
         "thinking": "Thinking...",
         "speaking": "Speaking...",
     }
 
     def status(name: str) -> None:
         console.print(labels.get(name, name), markup=False)
-        if name == "listening" and settings.voice_sounds:
+        if name in ("listening", "follow-up") and settings.voice_sounds:
             from dumbledore.voice import earcons
 
             earcons.play("wake", settings.data_dir / "sounds")
@@ -1596,6 +1597,7 @@ def voice_listen(
                 speaker=speaker,
                 silence_ms=settings.silence_ms,
                 max_seconds=settings.max_listen_seconds,
+                follow_up_seconds=0 if push_to_talk else settings.follow_up_seconds,
                 is_muted=lambda: is_muted(settings.data_dir),
                 on_status=status,
             )
