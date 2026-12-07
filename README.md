@@ -318,6 +318,8 @@ Hearing you uses faster-whisper. **Speaking back** is optional:
     dumbledore voice setup      # now also offers to download a voice (en_GB-alan-medium)
     dumbledore voice listen --speak
 
+While it is speaking you can cut it off by saying the wake word again; it stops at once and listens for your next request without waiting for another wake word. Only the wake word interrupts, not loudness, because the speaker's own sound would trigger it. This is covered by tests with fake audio and has not been tried with a live microphone and speakers.
+
 `--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
 
 **What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". You can say them the way you would to a person: "okay, can you open the browser, please" works like "open the browser". Programs open the same way: "open spotify", "open the terminal", "launch files", "open the calculator". Everything else goes to the model.

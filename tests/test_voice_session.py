@@ -222,3 +222,76 @@ def test_voice_registry_never_offers_plugin_tools_by_default() -> None:
     assert "demo__echo" in {
         t.name for t in voice_registry(reg, allow_actions=True).list_tools()
     }
+
+
+class FakePlayback:
+    def __init__(self, frames_until_done: int = 10_000) -> None:
+        self.left = frames_until_done
+        self.stopped = False
+        self.waited = False
+
+    def done(self) -> bool:
+        self.left -= 1
+        return self.left < 0
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def wait(self) -> bool:
+        self.waited = True
+        return True
+
+
+class CutOffSpeaker:
+    def __init__(self, playback: FakePlayback) -> None:
+        self.playback = playback
+        self.said: list[str] = []
+
+    def speak(self, text: str) -> bool:  # pragma: no cover - start() is used
+        raise AssertionError("should use start()")
+
+    def start(self, text: str) -> FakePlayback:
+        self.said.append(text)
+        return self.playback
+
+
+def test_wake_word_while_speaking_cuts_the_voice_off() -> None:
+    playback = FakePlayback()
+    speaker = CutOffSpeaker(playback)
+    frames = stream(
+        noise(800), WAKE, noise(500), tone(1000), noise(1500), noise(400), WAKE
+    )
+    session, _ = make(frames, speaker=speaker)
+    turn = session.run_once()
+    assert turn is not None and turn.spoken and turn.interrupted
+    assert playback.stopped and speaker.said == [turn.reply]
+
+
+def test_speech_that_finishes_is_not_interrupted() -> None:
+    playback = FakePlayback(frames_until_done=3)
+    speaker = CutOffSpeaker(playback)
+    frames = stream(noise(800), WAKE, noise(500), tone(1000), noise(1500), noise(3000))
+    session, _ = make(frames, speaker=speaker)
+    turn = session.run_once()
+    assert turn is not None and turn.spoken and not turn.interrupted
+    assert playback.waited and not playback.stopped
+
+
+def test_after_an_interruption_the_next_request_needs_no_wake_word() -> None:
+    playback = FakePlayback()
+    speaker = CutOffSpeaker(playback)
+    frames = stream(
+        WAKE,
+        noise(500),
+        tone(1000),
+        noise(1500),
+        WAKE,  # interrupts the reply
+        noise(500),
+        tone(1000),
+        noise(1500),
+    )
+    stt = FakeSTT()
+    session, statuses = make(frames, speaker=speaker, transcriber=stt)
+    turns = session.run(max_turns=2)
+    assert len(turns) == 2 and turns[0].interrupted
+    assert statuses.count("waiting") == 1  # the second turn skipped the wait

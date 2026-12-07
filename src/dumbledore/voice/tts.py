@@ -31,6 +31,55 @@ class Speaker(Protocol):
     def speak(self, text: str) -> bool: ...
 
 
+class Playback:
+    """Speech that is playing right now and can be cut off."""
+
+    def __init__(
+        self, process: subprocess.Popen | None, cleanup: Path | None = None
+    ) -> None:
+        self._process = process
+        self._cleanup = cleanup
+
+    def done(self) -> bool:
+        return self._process is None or self._process.poll() is not None
+
+    def stop(self) -> None:
+        proc = self._process
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        self._release()
+
+    def wait(self) -> bool:
+        """Block until the speech ends. True if it played to the end."""
+        ok = self._process is None or self._process.wait() == 0
+        self._release()
+        return ok
+
+    def _release(self) -> None:
+        if self._cleanup is not None:
+            self._cleanup.unlink(missing_ok=True)
+            self._cleanup = None
+
+
+def _play(
+    cmd: list[str], opener: Callable[..., subprocess.Popen]
+) -> subprocess.Popen | None:
+    try:
+        return opener(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
+
+
 def speakable(text: str) -> str:
     """Make a reply fit for reading aloud: no code, links, markup or secrets."""
     text = _CODE_BLOCK_RE.sub(" (code omitted) ", text)
@@ -53,9 +102,22 @@ def _run(cmd: list[str], runner: Runner, **kw: object) -> bool:
 
 
 class EspeakSpeaker:
-    def __init__(self, exe: str, runner: Runner = subprocess.run) -> None:
+    def __init__(
+        self,
+        exe: str,
+        runner: Runner = subprocess.run,
+        opener: Callable[..., subprocess.Popen] = subprocess.Popen,
+    ) -> None:
         self._exe = exe
         self._runner = runner
+        self._opener = opener
+
+    def start(self, text: str) -> Playback | None:
+        clean = speakable(text)
+        if not clean:
+            return None
+        process = _play([self._exe, "--", clean], self._opener)
+        return Playback(process) if process is not None else None
 
     def speak(self, text: str) -> bool:
         clean = speakable(text)
@@ -70,11 +132,40 @@ class PiperSpeaker:
         piper: str = "piper",
         which: Callable[[str], str | None] = shutil.which,
         runner: Runner = subprocess.run,
+        opener: Callable[..., subprocess.Popen] = subprocess.Popen,
     ) -> None:
         self._model = Path(model)
         self._piper = piper
         self._player = next((p for p in _PLAYERS if which(p)), None)
         self._runner = runner
+        self._opener = opener
+
+    def _synthesize(self, clean: str) -> Path | None:
+        fd, name = tempfile.mkstemp(suffix=".wav", prefix="dumbledore-tts-")
+        os.close(fd)
+        wav = Path(name)
+        made = _run(
+            [self._piper, "--model", str(self._model), "--output_file", str(wav)],
+            self._runner,
+            input=clean.encode("utf-8"),
+        )
+        if not made:
+            wav.unlink(missing_ok=True)
+            return None
+        return wav
+
+    def start(self, text: str) -> Playback | None:
+        clean = speakable(text)
+        if not clean or self._player is None:
+            return None
+        wav = self._synthesize(clean)
+        if wav is None:
+            return None
+        process = _play([self._player, str(wav)], self._opener)
+        if process is None:
+            wav.unlink(missing_ok=True)
+            return None
+        return Playback(process, cleanup=wav)
 
     def speak(self, text: str) -> bool:
         clean = speakable(text)

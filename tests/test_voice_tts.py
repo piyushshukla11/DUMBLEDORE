@@ -124,3 +124,58 @@ def test_a_failed_voice_download_is_reported(tmp_path: Path) -> None:
 
     with pytest.raises(AudioError, match="Could not download"):
         download_voice(tmp_path, runner=fail)
+
+
+class FakeProc:
+    def __init__(self, code: int | None = None) -> None:
+        self.code = code
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        return self.code
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self.code = -15
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.code if self.code is not None else 0
+
+    def kill(self) -> None:
+        self.code = -9
+
+
+def test_playback_stop_ends_the_sound_and_removes_the_file(tmp_path) -> None:
+    from dumbledore.voice.tts import Playback
+
+    wav = tmp_path / "x.wav"
+    wav.write_bytes(b"x")
+    proc = FakeProc()
+    playback = Playback(proc, cleanup=wav)  # type: ignore[arg-type]
+    assert not playback.done()
+    playback.stop()
+    assert proc.terminated and playback.done() and not wav.exists()
+
+
+def test_espeak_start_returns_a_cancellable_playback() -> None:
+    from dumbledore.voice.tts import EspeakSpeaker
+
+    calls: list[list[str]] = []
+
+    def opener(cmd, **_kw):
+        calls.append(cmd)
+        return FakeProc()
+
+    speaker = EspeakSpeaker("espeak-ng", opener=opener)
+    playback = speaker.start("hello `there`")
+    assert playback is not None and calls == [["espeak-ng", "--", "hello there"]]
+    assert speaker.start("   ") is None
+
+
+def test_start_gives_nothing_when_the_player_cannot_open() -> None:
+    from dumbledore.voice.tts import EspeakSpeaker
+
+    def opener(cmd, **_kw):
+        raise OSError("no such program")
+
+    assert EspeakSpeaker("espeak-ng", opener=opener).start("hi") is None
