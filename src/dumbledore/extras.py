@@ -11,7 +11,8 @@ import shlex
 import sys
 
 EXTRAS = {
-    "voice": ("sounddevice", "numpy", "openwakeword", "faster-whisper"),
+    # openwakeword 0.6 cannot be installed on Linux with current Python (see pyproject.toml).
+    "voice": ("sounddevice", "numpy", "openwakeword<0.6", "faster-whisper"),
     "speech": ("piper-tts",),
     "phone": ("starlette", "uvicorn", "cryptography", "segno"),
     "speaker": ("sherpa-onnx", "numpy"),
@@ -19,7 +20,9 @@ EXTRAS = {
 
 
 def install_command(extra: str) -> str:
-    return f"{shlex.quote(sys.executable)} -m pip install {' '.join(EXTRAS[extra])}"
+    # Quoted, so a version limit such as "<0.6" is not read by the shell as a redirect.
+    packages = " ".join(shlex.quote(p) for p in EXTRAS[extra])
+    return f"{shlex.quote(sys.executable)} -m pip install {packages}"
 
 
 def missing_packages(extra: str) -> str:

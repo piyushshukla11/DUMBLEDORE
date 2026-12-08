@@ -23,8 +23,8 @@ def test_the_list_matches_the_project_file(extra: str) -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     line = re.search(rf"^{extra} = \[(.*)\]", text, re.MULTILINE)
     assert line
-    names = {re.split(r"[<>=]", item.strip(' "'))[0] for item in line[1].split(",")}
-    assert names == set(EXTRAS[extra])
+    names = {re.split(r"[<>=]", item)[0] for item in re.findall(r'"([^"]+)"', line[1])}
+    assert names == {re.split(r"[<>=]", item)[0] for item in EXTRAS[extra]}
 
 
 def test_nothing_tells_people_to_install_the_name_from_pypi() -> None:
@@ -40,3 +40,7 @@ def test_nothing_tells_people_to_install_the_name_from_pypi() -> None:
         not in f.read_text(encoding="utf-8")[max(0, m.start() - 20) : m.start()]
     ]
     assert found == []
+
+
+def test_the_voice_advice_keeps_the_installable_wake_word_package() -> None:
+    assert "'openwakeword<0.6'" in install_command("voice")
