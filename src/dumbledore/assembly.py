@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from dumbledore.agent.loop import ChatClient
 from dumbledore.config import Settings
 from dumbledore.desktop.control import ControlSession
@@ -10,6 +12,18 @@ from dumbledore.plugins.state import PluginState
 from dumbledore.tools.base import ToolRegistry
 from dumbledore.tools.builtin import register_builtin_tools
 from dumbledore.voice.session import voice_registry
+
+
+def _vision_client(settings: Settings) -> Any:
+    if not settings.screen_capture:
+        return None
+    from dumbledore.llm import LLMClient
+
+    return LLMClient(
+        base_url=settings.base_url,
+        model=settings.vision_model,
+        timeout=settings.timeout,
+    )
 
 
 def build_registry(
@@ -37,6 +51,7 @@ def build_registry(
         site_shortcuts=settings.site_shortcuts,
         trusted_sites=settings.trusted_sites,
         trusted_apps=settings.trusted_apps,
+        vision_llm=_vision_client(settings),
         desktop_session=(
             ControlSession(
                 settings.data_dir,

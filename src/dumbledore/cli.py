@@ -349,6 +349,13 @@ async def _ask_with_client(
 
     async def approve(tool: Tool[Any], args: BaseModel) -> bool:
         dumped = args.model_dump()
+        if isinstance(client, FastPathLLM) and client.asked_for(tool.name, dumped):
+            # Words like "what's on my screen" were matched by fixed rules, not chosen by a
+            # model, so the request itself is the yes. A model choosing this still asks.
+            console.print(
+                f"[dim]{markup_safe(tool.name)}: you asked for this, so no second question.[/dim]"
+            )
+            return True
         if "command" in dumped:
             verdict = classify(str(dumped["command"]))
             reasons = (
