@@ -25,6 +25,18 @@ jobs:
       - run: ruff format --check .
       - run: pytest -q
 
+  extras:
+    # The optional voice packages are not used by the tests, so check that they can be
+    # installed at all (a dependency update once made them uninstallable).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --upgrade pip
+      - run: pip install --dry-run --ignore-installed ".[voice,speech,speaker]"
+
   package:
     runs-on: ubuntu-latest
     steps:
