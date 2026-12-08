@@ -9,6 +9,10 @@ updates:
       python-dependencies:
         patterns: ["*"]
     open-pull-requests-limit: 3
+    ignore:
+      # 0.6 needs tflite-runtime on Linux, which cannot be installed on current Python.
+      - dependency-name: openwakeword
+        versions: [">=0.6"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
