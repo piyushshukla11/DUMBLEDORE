@@ -27,6 +27,9 @@ _PATH = r"[A-Za-z0-9_.~/][A-Za-z0-9_.~/\-]*"
 class FastPath:
     tool: str
     args: dict[str, Any]
+    # The request itself asked for exactly this ("what's on my screen"), so it needs no
+    # second question. Only ever set by the rules below, never by a model.
+    asked_for: bool = False
 
 
 # The words people put around a spoken request: "okay, can you open the browser, please".
@@ -80,6 +83,16 @@ def _status(_m):
 )
 def _diff(_m):
     return FastPath("git_diff", {"repo": ".", "staged": False})
+
+
+@_rule(
+    r"(?:what(?:'s| is| do you see) on (?:my|the|this) screen"
+    r"|(?:look at|describe|read|check) (?:my|the|this) screen"
+    r"|what am i looking at|(?:can you )?see (?:my|the) screen|what do you see"
+    r"|what(?:'s| is) on screen)"
+)
+def _screen(_m):
+    return FastPath("look_at_screen", {}, asked_for=True)
 
 
 @_rule(r"(?:git diff --staged|git diff --cached|(?:show )?(?:the )?staged diff)")
@@ -237,6 +250,13 @@ class FastPathLLM:
     def __init__(self, path: FastPath) -> None:
         self._path = path
         self._turn = 0
+
+    def asked_for(self, tool: str, args: dict[str, Any]) -> bool:
+        """Was this exact call what the request asked for in so many words?"""
+        if not self._path.asked_for or tool != self._path.tool:
+            return False
+        # The defaults the tool filled in are fine; anything else was not asked for.
+        return all(args.get(k) == v for k, v in self._path.args.items())
 
     async def chat(
         self,

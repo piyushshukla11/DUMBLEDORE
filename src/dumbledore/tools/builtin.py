@@ -5,6 +5,7 @@ import os
 import signal
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -285,6 +286,7 @@ def register_builtin_tools(
     site_shortcuts: dict[str, str] | None = None,
     trusted_sites: Sequence[str] = (),
     trusted_apps: Sequence[str] = (),
+    vision_llm: Any = None,
 ) -> ToolRegistry:
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
@@ -321,6 +323,9 @@ def register_builtin_tools(
         registry.register(CommitMessageTool(llm, roots))
         registry.register(ExplainDiffTool(llm, roots))
         registry.register(BranchSummaryTool(llm, roots))
-        if screen_capture and data_dir is not None:
-            registry.register(LookAtScreenTool(llm, data_dir, vision_model))
+    # The screen is described by its own client for the vision model, so it works whatever
+    # drives the agent (a model, or a fixed rule for a plain request).
+    looker = vision_llm or llm
+    if screen_capture and data_dir is not None and looker is not None:
+        registry.register(LookAtScreenTool(looker, data_dir, vision_model))
     return registry
