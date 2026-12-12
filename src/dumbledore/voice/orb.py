@@ -44,3 +44,10 @@ def publish(status: str, path: Path | None = None) -> None:
         scratch.replace(target)  # atomic, so the orb never reads half a word
     except OSError:
         return
+
+
+def ensure_state_file(path: Path | None = None) -> None:
+    """Create the state file (as "idle") if it is missing, so the orb can watch it."""
+    target = path or state_path()
+    if not target.exists():
+        publish("idle", target)

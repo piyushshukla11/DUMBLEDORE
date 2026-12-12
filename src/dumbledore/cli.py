@@ -2575,6 +2575,11 @@ def orb() -> None:
             markup=False,
         )
         raise typer.Exit(code=1)
+    from dumbledore.voice import orb as orb_state
+
+    # The orb watches its state file, and a file that is not there yet cannot be
+    # watched: started at login before voice, it stayed hidden until restarted.
+    orb_state.ensure_state_file()
     qml = resources.files("dumbledore.orb") / "orb.qml"
     os.execv(quickshell, [quickshell, "-p", str(qml)])
 

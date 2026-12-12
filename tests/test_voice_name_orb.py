@@ -286,3 +286,19 @@ def test_phrase_transcriber_works_with_a_plain_transcriber() -> None:
 
     plain = SayThis("hello")
     assert PhraseTranscriber(plain).transcribe(b"x") == "hello"
+
+
+def test_the_state_file_exists_before_the_orb_starts(tmp_path: Path) -> None:
+    target = tmp_path / "run" / "orb.state"
+    orb.ensure_state_file(target)
+    assert target.read_text() == "idle\n"
+    orb.publish("thinking", target)
+    orb.ensure_state_file(target)  # an existing state is left alone
+    assert target.read_text() == "thinking\n"
+
+
+def test_the_orb_retries_a_missing_state_file() -> None:
+    from importlib import resources
+
+    qml = (resources.files("dumbledore.orb") / "orb.qml").read_text()
+    assert "running: stateFile.missing" in qml and "stateFile.reload()" in qml
