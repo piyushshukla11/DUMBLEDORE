@@ -31,6 +31,20 @@ def test_the_orb_draws_every_state() -> None:
     assert "root.shutter ? 0 : 1" in qml  # hidden while the screen is captured
 
 
+def test_every_state_has_its_own_colour_that_fades() -> None:
+    import re
+    from importlib import resources
+
+    qml = (resources.files("dumbledore.orb") / "orb.qml").read_text(encoding="utf-8")
+    block = qml.split("readonly property var palette: ({", 1)[1].split("})", 1)[0]
+    colours = dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', block))
+    for state in set(orb.ORB_STATES.values()):
+        assert state in colours, state
+    work = ["looking", "reading", "opening", "writing", "searching", "asking", "denied"]
+    assert len({colours[s] for s in work} | {colours["thinking"]}) == len(work) + 1
+    assert "Behavior on lineColor { ColorAnimation" in qml
+
+
 def run_voice(tmp_path: Path, monkeypatch, path: FastPath, **extra: Any):
     from dumbledore import cli
 

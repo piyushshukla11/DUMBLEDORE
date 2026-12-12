@@ -17,7 +17,8 @@ import Quickshell.Wayland
 //   opening    a program or site is starting: the ball bursts outward and back
 //   writing    a file or note is being written: the points fill lines, one at a time
 //   searching  files, notes or git are being looked through: two rings turn like a radar
-// For looking and reading the orb vanishes for a moment first, so it is not in the
+// Each kind of work has its own colour (purple while listening, thinking and speaking),
+// fading from one to the next. For looking and reading the orb vanishes for a moment first, so it is not in the
 // picture being taken. It only reads one small state file written by
 // `dumbledore voice listen`, and the mouse position from the compositor. It never
 // touches the microphone or the network.
@@ -33,7 +34,23 @@ ShellRoot {
     readonly property string statePath: (Quickshell.env("DUMBLEDORE_ORB_STATE") || ((Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/dumbledore/orb.state"))
     property real cursorX: 0
     property real cursorY: 0
-    readonly property color lineColor: mode === "denied" ? "#ff5a5a" : "#be82ff"
+    // A colour for each kind of work. Changes fade over 0.7 s rather than jump.
+    readonly property var palette: ({
+        ready: "#be82ff", hearing: "#be82ff", thinking: "#be82ff", speaking: "#be82ff",
+        denied: "#ff5a5a",    // red: not the enrolled voice
+        asking: "#ffc25a",    // amber: waiting for your yes or no
+        looking: "#4fd6ff",   // cyan: looking at the screen
+        reading: "#4ff0c0",   // teal: reading the words by the pointer
+        opening: "#ff7ad1",   // pink: starting a program or site
+        writing: "#7f9cff",   // blue: writing a file or note
+        searching: "#8ff06a"  // green: searching files, notes or git
+    })
+    property color lineColor: palette[mode] || "#be82ff"
+    Behavior on lineColor { ColorAnimation { duration: 700; easing.type: Easing.InOutQuad } }
+    // The points themselves: nearly white, tinted with the same colour.
+    readonly property color dotColor: Qt.tint("#ffffff", Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.3))
+    readonly property color glowSoft: Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.33)
+    readonly property color dotSoft: Qt.rgba(dotColor.r, dotColor.g, dotColor.b, 0.88)
     // Hidden for a moment while the screen is captured, so the orb is not in the picture.
     property bool shutter: false
 
@@ -195,7 +212,7 @@ ShellRoot {
                         width: size * 2
                         height: width
                         radius: size
-                        color: "#f5e6ff"
+                        color: root.dotColor
                         opacity: 0.95
                     }
                 }
@@ -213,8 +230,8 @@ ShellRoot {
                     gradient: Gradient {
                         orientation: root.mode === "reading" ? Gradient.Horizontal : Gradient.Vertical
                         GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.8; color: "#55be82ff" }
-                        GradientStop { position: 1.0; color: "#e0f5e6ff" }
+                        GradientStop { position: 0.8; color: root.glowSoft }
+                        GradientStop { position: 1.0; color: root.dotSoft }
                     }
                 }
                 Repeater {   // the four edges of the frame round the screen or the box
@@ -229,7 +246,7 @@ ShellRoot {
                 Rectangle {   // the radar arm while searching
                     id: arm
                     height: 2
-                    color: "#f5e6ff"
+                    color: root.dotColor
                     transformOrigin: Item.Left
                     opacity: 0
                     antialiasing: true
