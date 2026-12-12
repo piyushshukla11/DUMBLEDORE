@@ -12,7 +12,47 @@ ORB_STATES = {
     "thinking": "thinking",
     "speaking": "speaking",
     "denied": "denied",
+    "asking": "asking",  # a yes or no is wanted from you
+    # What a tool is doing while it runs (see tool_state).
+    "looking": "looking",  # the whole screen is being captured
+    "reading": "reading",  # the words around the pointer, or the highlight
+    "opening": "opening",  # a program or website is being opened
+    "writing": "writing",  # a file is being written or moved
+    "searching": "searching",  # files, folders, notes or git are being looked through
 }
+
+# Which animation each tool shows while it runs. Tools not listed keep "thinking".
+TOOL_STATES = {
+    "look_at_screen": "looking",
+    "read_highlighted": "reading",
+    "open_site": "opening",
+    "open_app": "opening",
+    "desktop_open_app": "opening",
+    "write_file": "writing",
+    "move_file": "writing",
+    "apply_patch": "writing",
+    "remember": "writing",
+    "add_reminder": "writing",
+    "find_file": "searching",
+    "search_files": "searching",
+    "list_dir": "searching",
+    "read_file": "searching",
+    "recall": "searching",
+    "list_reminders": "searching",
+    "git_status": "searching",
+    "git_log": "searching",
+    "git_diff": "searching",
+}
+
+
+# States in which the screen is captured: the orb vanishes for a moment first.
+CAPTURE_STATES = frozenset({"looking", "reading"})
+HIDE_SECONDS = 0.15
+
+
+def tool_state(tool: str) -> str:
+    """The orb state to show while `tool` runs."""
+    return TOOL_STATES.get(tool, "thinking")
 
 
 def state_path() -> Path:

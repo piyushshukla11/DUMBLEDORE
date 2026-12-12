@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -470,12 +471,32 @@ async def _ask_with_client(
         if isinstance(client, FastPathLLM)
         else fitted(client, settings.context_window)
     )
+    show_on_orb = voice and settings.orb
+
+    def started(tool: str, _args: dict[str, Any]) -> None:
+        from dumbledore.voice import orb as orb_state
+
+        state = orb_state.tool_state(tool)
+        orb_state.publish(state)
+        if state in orb_state.CAPTURE_STATES:
+            # The orb hides itself for these; give it a frame to do so before the
+            # screenshot, or it is in the picture being described.
+            time.sleep(orb_state.HIDE_SECONDS)
+
+    def finished(event: Any) -> None:
+        _print_tool_event(console, event)
+        if show_on_orb and event.approved:
+            from dumbledore.voice import orb as orb_state
+
+            orb_state.publish("thinking")  # back into the ball once the tool is done
+
     return await run_agent(
         question,
         llm=model,
         registry=registry,
         approve=approve,
-        on_event=lambda event: _print_tool_event(console, event),
+        on_event=finished,
+        on_start=started if show_on_orb else None,
         on_plan=lambda plan: _print_plan(console, plan),
         on_token=on_token or (_token_printer(console) if stream else None),
         can_escalate=can_escalate,
@@ -2430,6 +2451,7 @@ def voice_listen(
         ),
         "listening": "MIC LIVE: listening to you now",
         "follow-up": 'MIC LIVE: still listening. Say "thank you" or "go away" when done.',
+        "asking": "MIC LIVE: waiting for your yes or no",
         "denied": "Access denied: that was not the enrolled voice.",
         "thinking": "Thinking...",
         "speaking": "Speaking...",
