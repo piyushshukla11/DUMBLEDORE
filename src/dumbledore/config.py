@@ -41,6 +41,9 @@ class Settings(BaseModel):
     # Tiny model (for example qwen2.5:0.5b) for greetings and thanks in voice only. Anything
     # else, and any doubt, goes to `model`.
     chat_model: str | None = None
+    # Shell commands and every tool by voice (as `voice listen --allow-actions`). Each
+    # action is still asked aloud, twice for anything that may not be undoable.
+    voice_allow_actions: bool = False
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -189,6 +192,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_FAST_MODEL": "fast_model",
         "DUMBLEDORE_FAST_BASE_URL": "fast_base_url",
         "DUMBLEDORE_CHAT_MODEL": "chat_model",
+        "DUMBLEDORE_VOICE_ALLOW_ACTIONS": "voice_allow_actions",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",

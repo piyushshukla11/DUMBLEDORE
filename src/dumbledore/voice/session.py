@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import queue
 import re
 import select
 import sys
@@ -184,6 +185,45 @@ def voice_registry(
     return registry.filtered(keep)
 
 
+_YES = {
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "sure",
+    "ok",
+    "okay",
+    "confirm",
+    "confirmed",
+    "affirmative",
+    "proceed",
+}
+_YES_PHRASES = ("do it", "go ahead", "go for it", "of course")
+_NO = {
+    "no",
+    "nope",
+    "nah",
+    "don't",
+    "dont",
+    "stop",
+    "cancel",
+    "wait",
+    "never",
+    "not",
+    "negative",
+    "abort",
+}
+
+
+def heard_yes(text: str) -> bool:
+    """A clear yes, and nothing that sounds like no. Anything unclear is a no."""
+    words = re.sub(r"[^a-z' ]", " ", text.lower()).split()
+    if not words or len(words) > 6 or any(word in _NO for word in words):
+        return False
+    joined = " ".join(words)
+    return words[0] in _YES or any(joined.startswith(p) for p in _YES_PHRASES)
+
+
 def typed_confirm(
     prompt: str,
     *,
@@ -256,6 +296,71 @@ class VoiceSession:
         self._should_stop = should_stop
         self._status = on_status
         self._resume = False
+        # Spoken approvals asked from the request's thread while this one reads the mic.
+        self._asks: queue.Queue[tuple[str, threading.Event, dict[str, bool]]] = (
+            queue.Queue()
+        )
+        self._ask_lock = threading.Lock()
+        self._relay_asks = False
+        self._asks_closed = False
+
+    @property
+    def can_confirm(self) -> bool:
+        """Spoken approval needs a voice to ask with and the voice lock to check the answer."""
+        return self._speaker is not None and self._verifier is not None
+
+    def confirm(self, question: str) -> bool:
+        """Ask aloud and wait for the owner's spoken yes. Silence, no, or another voice is no.
+
+        Called from the thread working on the request. While an answer is being spoken the
+        microphone belongs to the main loop, so the question is handed to it."""
+        if not self.can_confirm:
+            return False
+        with self._ask_lock:
+            if self._asks_closed:
+                return False  # the request was interrupted or stopped
+            if self._relay_asks:
+                done, box = threading.Event(), {"yes": False}
+                self._asks.put((question, done, box))
+            else:
+                done = None
+        if done is None:
+            return self._ask_aloud(question)
+        done.wait()
+        return box["yes"]
+
+    def _ask_aloud(self, question: str) -> bool:
+        self._status("speaking")
+        self._speaker.speak(question)  # type: ignore[union-attr]
+        self._status("follow-up")
+        audio, outcome = record_utterance(
+            self._frames,
+            silence_ms=self._silence_ms,
+            max_seconds=8.0,
+            on_speech=lambda: self._status("hearing"),
+            no_speech_seconds=8.0,
+        )
+        if outcome == Outcome.NO_SPEECH or not audio:
+            self._speaker.speak("No answer, so I won't.")  # type: ignore[union-attr]
+            return False
+        self._status("thinking")
+        if not self._verifier(audio):  # type: ignore[misc]
+            self._deny()
+            return False
+        yes = heard_yes(self._transcriber.transcribe(audio))
+        if not yes:
+            self._speaker.speak("Okay, I won't.")  # type: ignore[union-attr]
+        return yes
+
+    def _close_asks(self) -> None:
+        """No more questions for this request: anything still waiting is a no."""
+        with self._ask_lock:
+            self._asks_closed = True
+            self._relay_asks = False
+            while not self._asks.empty():
+                _q, done, box = self._asks.get_nowait()
+                box["yes"] = False
+                done.set()
 
     def _skip(self, ms: float) -> None:
         for _ in range(int(ms / frame_ms(FRAME_SAMPLES))):
@@ -328,6 +433,8 @@ class VoiceSession:
                     speech.say(out["reply"])  # nothing arrived piece by piece
             speech.finish()
 
+        with self._ask_lock:
+            self._relay_asks, self._asks_closed = True, False
         worker = threading.Thread(target=work, daemon=True)
         worker.start()
         interrupted = False
@@ -338,6 +445,12 @@ class VoiceSession:
         for frame in self._frames:
             if not worker.is_alive() and speech.idle:
                 break
+            if (speech.quiet or speech.idle) and not self._asks.empty():
+                question, done, box = self._asks.get_nowait()
+                box["yes"] = self._ask_aloud(question)
+                done.set()
+                acked = True  # no "one moment" after the owner just answered
+                continue
             # A slow answer: say something short so it is clear the request was heard.
             if (
                 self._ack_after > 0
@@ -356,7 +469,18 @@ class VoiceSession:
         cancelled.set()
         if interrupted or self._should_stop():
             speech.cancel()
+            self._close_asks()
+        else:
+            with self._ask_lock:  # from now on the worker asks itself: the mic is free
+                self._relay_asks = False
+            while worker.is_alive():  # but answer what it already handed over
+                if not self._asks.empty():
+                    question, done, box = self._asks.get_nowait()
+                    box["yes"] = self._ask_aloud(question)
+                    done.set()
+                worker.join(timeout=0.05)
         worker.join()
+        self._close_asks()
         speech.join()
         return out.get("reply", ""), bool(speech.said), interrupted
 
@@ -435,6 +559,8 @@ class VoiceSession:
             self._resume = interrupted
             return Turn(text, reply, spoken, interrupted)
 
+        with self._ask_lock:
+            self._relay_asks, self._asks_closed = False, False
         reply = self._handler(text)
         spoken = interrupted = False
         if self._speaker is not None and reply:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,7 +62,7 @@ from dumbledore.safety.display import clean, markup_safe
 from dumbledore.shell import get_hook_script
 from dumbledore.store.action_log import ActionLog, parse_since
 from dumbledore.store.commitments import CommitmentStore
-from dumbledore.tools.base import Tool
+from dumbledore.tools.base import Risk, Tool
 from dumbledore.tools.files import UndoError, undo_action
 from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.voice.audio import (
@@ -166,6 +167,11 @@ _TIMEOUT_HINT = (
 )
 
 
+# A spoken reply is a sentence or two. A cap this low stops a model that rambles or never
+# closes its reply: one misheard request once ran for 135 s at the general limit.
+VOICE_MAX_TOKENS = 400
+
+
 def _make_client(settings: Settings) -> LLMClient:
     from dumbledore.llm import LLMClient
 
@@ -176,6 +182,13 @@ def _make_client(settings: Settings) -> LLMClient:
         temperature=settings.temperature,
         max_tokens=settings.max_reply_tokens,
     )
+
+
+def _make_voice_client(settings: Settings) -> LLMClient:
+    client = _make_client(settings)
+    if hasattr(client, "max_tokens"):
+        client.max_tokens = min(VOICE_MAX_TOKENS, settings.max_reply_tokens)
+    return client
 
 
 def _make_fast_client(settings: Settings) -> LLMClient:
@@ -335,6 +348,29 @@ def _show_answer(console: Console, result: AgentResult) -> None:
         console.print(clean(result.answer), markup=False, highlight=False)
 
 
+def spoken_action(tool_name: str, args: dict[str, Any]) -> str:
+    """What is about to happen, in words that can be read aloud."""
+    from dumbledore.agent.loop import clean_line
+
+    if "command" in args:
+        text = f"run the command {args['command']}"
+    else:
+        shown = ", ".join(
+            f"{key} {value}"
+            for key, value in args.items()
+            if value is not False and value not in (None, "", [], {})
+        )
+        text = tool_name.replace("_", " ") + (f" with {shown}" if shown else "")
+    return clean_line(text)[:160]
+
+
+def needs_second_yes(
+    tool: Tool[Any], args: dict[str, Any], warning: str | None
+) -> bool:
+    """Shell commands, desktop control and destructive tools are asked twice."""
+    return tool.risk == Risk.DESTRUCTIVE or "command" in args or bool(warning)
+
+
 async def _ask_with_client(
     settings: Settings,
     question: str,
@@ -348,6 +384,7 @@ async def _ask_with_client(
     can_escalate: bool = False,
     handoff: str | None = None,
     on_token: Callable[[str], None] | None = None,
+    confirm_aloud: Callable[[str], bool] | None = None,
 ) -> AgentResult:
     from dumbledore.agent.loop import run_agent
     from dumbledore.assembly import build_registry, memory_context
@@ -392,8 +429,20 @@ async def _ask_with_client(
             console.print(
                 Panel(markup_safe(note), title="Desktop action", border_style="red")
             )
+        if voice and confirm_aloud is not None:
+            # The owner's voice says yes (the voice lock checks every answer). Anything
+            # that cannot be taken back is read out and needs a second yes.
+            what = spoken_action(tool.name, dumped)
+            if not await _to_thread(confirm_aloud, f"Should I {what}? Say yes or no."):
+                return False
+            if needs_second_yes(tool, dumped, note):
+                return await _to_thread(
+                    confirm_aloud,
+                    f"This may not be undoable: {what}. Say yes again to go ahead.",
+                )
+            return True
         if voice:
-            # Approvals by voice would let any sound in the room say yes.
+            # Without the voice lock any sound in the room could say yes: use the keyboard.
             return await _to_thread(typed_confirm, "Run this action?")
         return typer.confirm("Run this action?", default=False)
 
@@ -422,6 +471,9 @@ async def _ask_with_client(
         memory=memory_context(settings, question),
         trace=_trace_sink(settings),
         action_log=ActionLog(settings.data_dir),
+        # Measured: with a plan step a small model invents tool calls for plain questions
+        # ("explain gravity" listed reminders) and takes 3 to 7 calls; without it, one.
+        plans=not voice,
     )
 
 
@@ -1533,7 +1585,10 @@ def _voice_prime_messages(
         settings, llm, restricted=True, allow_actions=allow_actions
     )
     return [
-        {"role": "system", "content": build_system_prompt(registry, None, False)},
+        {
+            "role": "system",
+            "content": build_system_prompt(registry, None, False, plans=False),
+        },
         {"role": "user", "content": "hello"},
     ]
 
@@ -1577,7 +1632,12 @@ def _prime_voice_prompt(
     threading.Thread(target=work, daemon=True).start()
 
 
-def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
+def _voice_handler(
+    settings: Settings,
+    console: Console,
+    allow_actions: bool,
+    confirm: list[Callable[[str], bool]] | None = None,
+):
     """What happens to one spoken request: instant requests need no model, the rest go to it."""
     from dumbledore.tools.web import known_sites
     from dumbledore.voice import earcons
@@ -1585,6 +1645,12 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
 
     def handler(text: str, on_token: Callable[[str], None] | None = None) -> str:
         console.print(f"You said: {text}", markup=False)
+        from dumbledore.agent.smalltalk import plain
+
+        if not plain(
+            re.sub(re.escape(settings.wake_name), " ", text, flags=re.IGNORECASE)
+        ):
+            return "Yes?"  # only the name was heard
         direct = None
         steps = None
         if settings.fast_paths:
@@ -1625,7 +1691,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
                 return await _ask_with_client(
                     settings, text, console, direct, voice=True, max_steps=3
                 )
-            async with _make_client(settings) as client:
+            async with _make_voice_client(settings) as client:
                 return await _ask_with_client(
                     settings,
                     spoken_request(text),
@@ -1634,6 +1700,7 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
                     voice=True,
                     allow_actions=allow_actions,
                     on_token=on_token,
+                    confirm_aloud=confirm[0] if confirm else None,
                 )
 
         try:
@@ -1647,10 +1714,34 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
         if not result.ok and settings.voice_sounds:
             earcons.play("error", settings.data_dir / "sounds")
         reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
+        if "<tool_output" in reply:
+            # The model repeated a tool's raw output instead of answering.
+            console.print(f"(not said: {reply})", markup=False, highlight=False)
+            reply = "Sorry, that didn't work."
+        elif result.ok and not result.events and claims_an_action(reply):
+            # The model said it is doing something but called no tool: nothing happened.
+            console.print(f"(not said: {reply})", markup=False, highlight=False)
+            reply = "I didn't manage to do that. Could you say it again, more simply?"
         console.print(reply, markup=False, highlight=False)
         return reply
 
     return handler
+
+
+_VERBS = "open|launch|start|clos|delet|search|play|mov|sav|creat|turn"
+_CLAIM = re.compile(
+    rf"^(?:sure|okay|ok|alright|got it|of course)?[,.!]?\s*"
+    rf"(?:i'?m |i am |i'?ll |i will |now )?(?:{_VERBS})(?:e?ing)\b(?! hours)"
+    rf"|\bi(?:'ve| have) (?:just )?(?:{_VERBS})(?:e?d)\b"
+    rf"|\bi'?ll do (?:that|it) now\b"
+    rf"|\bi(?:'ll| will) (?:now |go ahead and )?(?:{_VERBS}|list|check|show|find|read|look|get|fetch)",
+    re.IGNORECASE,
+)
+
+
+def claims_an_action(reply: str) -> bool:
+    """An answer that says something is being done, which only a tool could do."""
+    return bool(_CLAIM.search(reply.strip()))
 
 
 _VOICE_UNIT = """[Unit]
@@ -1978,7 +2069,10 @@ def voice_listen(
     speaker = None
     if speak or settings.speak_replies:
         speaker = choose_speaker(settings.piper_model, data_dir=settings.data_dir)[0]
-    handler = _voice_handler(settings, console, allow_actions)
+    allow_actions = allow_actions or settings.voice_allow_actions
+    # Filled in once the session exists: it asks the owner aloud for approvals.
+    confirm: list[Callable[[str], bool]] = []
+    handler = _voice_handler(settings, console, allow_actions, confirm)
 
     labels = {
         "waiting": (
@@ -2054,6 +2148,8 @@ def voice_listen(
                 is_muted=lambda: is_muted(settings.data_dir),
                 on_status=status,
             )
+            if session.can_confirm:
+                confirm.append(session.confirm)
             session.run(max_turns=1 if once else None)
     except AudioError as exc:
         console.print(str(exc), markup=False, soft_wrap=True)
