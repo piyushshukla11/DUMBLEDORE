@@ -190,6 +190,19 @@ def _make_fast_client(settings: Settings) -> LLMClient:
     )
 
 
+def _make_chat_client(settings: Settings) -> LLMClient:
+    """The tiny model for greetings and thanks: short replies, no tools."""
+    from dumbledore.llm import LLMClient
+
+    return LLMClient(
+        base_url=settings.base_url,
+        model=settings.chat_model or settings.model,
+        timeout=settings.timeout,
+        temperature=0.6,
+        max_tokens=60,
+    )
+
+
 def _format_args(args: dict[str, Any]) -> str:
     def short(value: Any) -> Any:
         if isinstance(value, str) and len(value) > 200:
@@ -1497,6 +1510,9 @@ def _warm_model_in_background(settings: Settings) -> None:
         async def go() -> None:
             async with _make_client(settings) as client:
                 await client.warm_up(minutes)
+            if settings.chat_model:
+                async with _make_chat_client(settings) as chat:
+                    await chat.warm_up(minutes)
 
         # Warming is only a speed-up: any failure is ignored.
         with contextlib.suppress(Exception):
@@ -1584,6 +1600,25 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
                 apps=spoken_names(installed_apps()),
             )
             direct = FastPathLLM(found) if found else None
+
+        if direct is None and settings.fast_paths:
+            from dumbledore.agent.smalltalk import (
+                clock_answer,
+                is_small_talk,
+                small_talk_reply,
+            )
+
+            told = clock_answer(text)
+            if told is None and settings.chat_model and is_small_talk(text):
+
+                async def chat() -> str | None:
+                    async with _make_chat_client(settings) as small:
+                        return await small_talk_reply(small, text)
+
+                told = _run(chat())
+            if told is not None:
+                console.print(told, markup=False, highlight=False)
+                return told
 
         async def go() -> AgentResult:
             if direct is not None:

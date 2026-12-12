@@ -38,6 +38,9 @@ class Settings(BaseModel):
     # hard tasks to. `fast_base_url` is for a model served somewhere else (default: same).
     fast_model: str | None = None
     fast_base_url: str | None = None
+    # Tiny model (for example qwen2.5:0.5b) for greetings and thanks in voice only. Anything
+    # else, and any doubt, goes to `model`.
+    chat_model: str | None = None
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -114,7 +117,7 @@ class Settings(BaseModel):
     def _strip_fast_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else None
 
-    @field_validator("fast_model", mode="before")
+    @field_validator("fast_model", "chat_model", mode="before")
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
         return value or None
@@ -185,6 +188,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_BACKEND": "backend",
         "DUMBLEDORE_FAST_MODEL": "fast_model",
         "DUMBLEDORE_FAST_BASE_URL": "fast_base_url",
+        "DUMBLEDORE_CHAT_MODEL": "chat_model",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",

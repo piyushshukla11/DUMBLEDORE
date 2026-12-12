@@ -340,6 +340,8 @@ While it is speaking you can cut it off by saying the wake word again (with a tr
 
 `--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
 
+**Instant answers by voice.** "What time is it" and "what's the date" are answered from the computer's clock, with no model. Set `chat_model` to a tiny model such as `qwen2.5:0.5b` (about 400 MB) and plain greetings and thanks ("hello", "how are you", "tell me a joke", "thanks") are answered by it in about a second. It is only ever given sentences that match a short fixed list word for word, it has no tools, and its reply is dropped for the main model if it is empty, long or odd. Anything with a request in it ("thanks, now open youtube"), any fact, and any doubt goes to `model`. Measured on this laptop: the tiny model answers in 0.7 to 1.3 s against 3.6 to 8.6 s for a 3B model, but as a judge of what counts as small talk it let 13 of 30 real requests through, which is why the list is rules and not the model. Only voice uses it; typed requests are unchanged.
+
 **What you can say.** Plain requests are answered at once, without the model: "git status", "what files are in this folder", "read notes.txt", "my reminders", "remind me to call mom tomorrow at 9am". Websites open straight away when you have trusted them: "open youtube", "search youtube for lofi music", "play lofi hip hop on youtube" (this opens the search results; it does not click play), "go to github". You can say them the way you would to a person: "okay, can you open the browser, please" works like "open the browser". Programs open the same way: "open spotify", "open the terminal", "launch files", "open the calculator". Everything else goes to the model.
 
 **What it will not do by voice.** Sound from a room is not a trusted source, so shell commands and desktop control are left out unless you start it with `--allow-actions`, and anything that needs approval waits for you on the keyboard. Nobody can talk it into approving something. The websites it opens without asking are the built-in names (YouTube, Google, GitHub, Gmail, Calendar, Maps, Wikipedia, Stack Overflow, Reddit) and their sub-domains; only ordinary https links are ever opened, never links that carry a login, odd characters or look-alike letters. Add your own in `~/.config/dumbledore/config.toml`:
@@ -428,6 +430,7 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `wake_threshold` | `DUMBLEDORE_WAKE_THRESHOLD` | `0.5` |
 | `whisper_model` | `DUMBLEDORE_WHISPER_MODEL` | `base.en` |
 | `speak_replies` | `DUMBLEDORE_SPEAK_REPLIES` | `false` |
+| `chat_model` | `DUMBLEDORE_CHAT_MODEL` | unset (a tiny model for greetings and thanks in voice only; see Instant answers by voice) |
 | `piper_model` | `DUMBLEDORE_PIPER_MODEL` | unset |
 | `silence_ms` | `DUMBLEDORE_SILENCE_MS` | `700` |
 | `max_listen_seconds` | `DUMBLEDORE_MAX_LISTEN_SECONDS` | `20` |
