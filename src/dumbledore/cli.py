@@ -1641,7 +1641,9 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
         except LLMError as exc:
             if settings.voice_sounds:
                 earcons.play("error", settings.data_dir / "sounds")
-            return f"The model failed: {exc}"
+            message = f"The model failed: {exc}"
+            console.print(f"{type(exc).__name__}: {exc}", markup=False, highlight=False)
+            return message
         if not result.ok and settings.voice_sounds:
             earcons.play("error", settings.data_dir / "sounds")
         reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"

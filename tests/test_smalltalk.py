@@ -260,3 +260,25 @@ def test_free_disk_space_is_read_from_the_disk(tmp_path: Path) -> None:
     said = disk_answer("how much disk space is left", tmp_path)
     assert said is not None and "gigabytes are free" in said and "% used" in said
     assert disk_answer("how much space do I have free on my drive", tmp_path)
+
+
+def test_a_model_failure_is_written_down_as_well_as_spoken(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from dumbledore import cli
+
+    async def failing(settings, question, console, client, **kw):
+        raise LLMConnectionError("could not reach the model server")
+
+    monkeypatch.setattr(cli, "_ask_with_client", failing)
+    monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
+    console = Console(record=True, width=120)
+    handler = cli._voice_handler(
+        Settings(data_dir=tmp_path, fast_paths=False, voice_sounds=False),
+        console,
+        False,
+    )
+    assert handler("explain gravity").startswith("The model failed")
+    assert (
+        "LLMConnectionError: could not reach the model server" in console.export_text()
+    )
