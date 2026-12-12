@@ -149,13 +149,15 @@ def test_listen_once_end_to_end(env: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         cli,
         "MicSource",
-        lambda: FakeMic([noise(500), WAKE, noise(500), tone(900), noise(1500)]),
+        lambda device=None: FakeMic(
+            [noise(500), WAKE, noise(500), tone(900), noise(1500)]
+        ),
     )
     monkeypatch.setattr(cli, "OpenWakeWordDetector", FakeDetector)
     monkeypatch.setattr(
         cli,
         "WhisperTranscriber",
-        lambda m: type(
+        lambda m, **kw: type(
             "T", (), {"transcribe": lambda s, p: "what is the tallest mountain"}
         )(),
     )
@@ -175,13 +177,15 @@ def test_listen_allow_actions_offers_shell(env: Path, monkeypatch) -> None:
     seen: list[str] = []
     fake_model(monkeypatch, seen, [{"answer": "ok"}])
     monkeypatch.setattr(
-        cli, "MicSource", lambda: FakeMic([WAKE, noise(500), tone(900), noise(1500)])
+        cli,
+        "MicSource",
+        lambda device=None: FakeMic([WAKE, noise(500), tone(900), noise(1500)]),
     )
     monkeypatch.setattr(cli, "OpenWakeWordDetector", FakeDetector)
     monkeypatch.setattr(
         cli,
         "WhisperTranscriber",
-        lambda m: type("T", (), {"transcribe": lambda s, p: "hi"})(),
+        lambda m, **kw: type("T", (), {"transcribe": lambda s, p: "hi"})(),
     )
     runner.invoke(app, ["voice", "listen", "--once", "--allow-actions"])
     assert '"name":"run_command"' in seen[0]
@@ -191,13 +195,15 @@ def test_listen_muted_hears_nothing(env: Path, monkeypatch) -> None:
     runner.invoke(app, ["voice", "mute"])
     called: list[int] = []
     monkeypatch.setattr(
-        cli, "MicSource", lambda: FakeMic([WAKE, tone(900), noise(1500)])
+        cli, "MicSource", lambda device=None: FakeMic([WAKE, tone(900), noise(1500)])
     )
     monkeypatch.setattr(cli, "OpenWakeWordDetector", FakeDetector)
     monkeypatch.setattr(
         cli,
         "WhisperTranscriber",
-        lambda m: type("T", (), {"transcribe": lambda s, p: called.append(1) or "x"})(),
+        lambda m, **kw: type(
+            "T", (), {"transcribe": lambda s, p: called.append(1) or "x"}
+        )(),
     )
     res = runner.invoke(app, ["voice", "listen", "--once"])
     assert res.exit_code == 0 and called == []
@@ -226,7 +232,7 @@ def test_status_shows_a_custom_wake_model(env: Path, monkeypatch) -> None:
 
 def test_bad_custom_model_is_reported(env: Path, monkeypatch) -> None:
     monkeypatch.setenv("DUMBLEDORE_WAKE_MODEL", str(env / "missing.onnx"))
-    monkeypatch.setattr(cli, "MicSource", lambda: FakeMic([]))
+    monkeypatch.setattr(cli, "MicSource", lambda device=None: FakeMic([]))
     for cmd in (["voice", "listen"], ["voice", "test-wake"]):
         res = runner.invoke(app, cmd)
         assert res.exit_code == 1 and "No wake word model" in res.stdout
@@ -246,7 +252,9 @@ def test_test_wake_prints_scores_and_a_summary(env: Path, monkeypatch) -> None:
 
     quiet = b"\x00" * FRAME_BYTES
     mid = b"\x01\x00" * (FRAME_BYTES // 2)
-    monkeypatch.setattr(cli, "MicSource", lambda: FakeMic([quiet, mid, WAKE, quiet]))
+    monkeypatch.setattr(
+        cli, "MicSource", lambda device=None: FakeMic([quiet, mid, WAKE, quiet])
+    )
     monkeypatch.setattr(cli, "OpenWakeWordDetector", lambda *a, **k: Scorer())
     res = runner.invoke(app, ["voice", "test-wake", "--seconds", "3"])
     assert res.exit_code == 0
