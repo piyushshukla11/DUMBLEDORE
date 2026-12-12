@@ -1779,6 +1779,40 @@ def _voice_handler(
         conversation.add(text, reply, events)
         return reply
 
+    async def about_focus(
+        text: str, kind: str, on_token: Callable[[str], None] | None
+    ) -> tuple[str, list[Any]]:
+        """ "What does this mean": the highlighted text, read and answered about."""
+        from dumbledore.agent.fastpath import FastPath, FastPathLLM
+        from dumbledore.voice import brain
+
+        done = await _ask_with_client(
+            settings,
+            text,
+            console,
+            FastPathLLM(FastPath(brain.FOCUS_TOOL, {}, asked_for=True)),
+            voice=True,
+            allow_actions=allow_actions,
+            max_steps=3,
+            confirm_aloud=confirm[0] if confirm else None,
+        )
+        events = list(done.events)
+        result = events[0].result if events else None
+        if result is None:
+            return "I can't read the screen here.", events
+        if not result.ok:
+            return result.error or "I couldn't read that.", events
+        shown = result.output.split("\n", 1)[-1]
+        if kind == "read":
+            reply = shown[:600]
+        else:
+            async with _make_brain_client(settings) as client:
+                reply = (
+                    await brain.about_text(client, text, shown, on_token) or shown[:300]
+                )
+        console.print(reply, markup=False, highlight=False)
+        return reply, events
+
     def answer(
         text: str, on_token: Callable[[str], None] | None
     ) -> tuple[str, list[Any]]:
@@ -1788,6 +1822,12 @@ def _voice_handler(
             re.sub(re.escape(settings.wake_name), " ", text, flags=re.IGNORECASE)
         ):
             return "Yes?", []  # only the name was heard
+        if settings.fast_paths:
+            from dumbledore.voice import brain
+
+            kind = brain.focus_request(text)
+            if kind is not None:
+                return _run(about_focus(text, kind, on_token))
         direct = None
         steps = None
         if settings.fast_paths:
@@ -2395,6 +2435,10 @@ def voice_listen(
         "Mute any time with `dumbledore voice mute`. Ctrl+C to quit.",
         markup=False,
     )
+    from dumbledore.desktop.focus import CLOCK
+
+    # So "what does this mean" uses a highlight made just now, not one from an hour ago.
+    CLOCK.start()
     try:
         with MicSource(settings.mic_device) as mic:
             session = VoiceSession(
@@ -2423,6 +2467,7 @@ def voice_listen(
     except KeyboardInterrupt:
         console.print("Stopped listening.")
     finally:
+        CLOCK.stop()
         if settings.orb:
             from dumbledore.voice import orb as orb_state
 

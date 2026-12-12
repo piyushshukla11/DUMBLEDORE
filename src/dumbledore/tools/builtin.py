@@ -32,7 +32,7 @@ from dumbledore.tools.logs import AnalyzeLogTool
 from dumbledore.tools.memory import ForgetTool, RecallTool, RememberTool
 from dumbledore.tools.paths import PathAccessError, validate_path
 from dumbledore.tools.reminders import AddReminderTool, ListRemindersTool
-from dumbledore.tools.screen import LookAtScreenTool
+from dumbledore.tools.screen import LookAtScreenTool, ReadFocusTool
 from dumbledore.tools.summarize import SummarizeTool
 from dumbledore.tools.web import OpenSiteTool
 
@@ -330,4 +330,8 @@ def register_builtin_tools(
     looker = vision_llm or llm
     if screen_capture and data_dir is not None and looker is not None:
         registry.register(LookAtScreenTool(looker, data_dir, vision_model))
+    if data_dir is not None:
+        # Highlighted text needs no screenshot; the words under the pointer do, so that
+        # part is only on when screen capture is.
+        registry.register(ReadFocusTool(data_dir, allow_cursor=screen_capture))
     return registry
