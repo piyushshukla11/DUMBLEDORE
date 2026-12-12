@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1773,9 +1774,15 @@ def _voice_handler(
 
     conversation = Conversation()
 
+    busy = threading.Event()
+
     def handler(text: str, on_token: Callable[[str], None] | None = None) -> str:
         console.print(f"You said: {text}", markup=False)
-        reply, events = answer(text, on_token)
+        busy.set()  # the screen watcher waits, so the GPU is free for the reply
+        try:
+            reply, events = answer(text, on_token)
+        finally:
+            busy.clear()
         conversation.add(text, reply, events)
         return reply
 
@@ -1813,6 +1820,30 @@ def _voice_handler(
         console.print(reply, markup=False, highlight=False)
         return reply, events
 
+    def about_watch(
+        text: str, on_token: Callable[[str], None] | None
+    ) -> tuple[str, list[Any]]:
+        """ "What just happened on my screen", from the notes the watcher kept."""
+        from dumbledore.desktop import watch
+        from dumbledore.voice import brain
+
+        if watch.WATCHER is None or not watch.WATCHER.running:
+            reply = (
+                "I'm not watching the screen. Set screen_watch to true, with screen "
+                "capture on, to turn it on."
+            )
+        elif not (notes := watch.WATCHER.timeline()):
+            reply = "I haven't seen anything change on the screen yet."
+        else:
+
+            async def say() -> str | None:
+                async with _make_brain_client(settings) as client:
+                    return await brain.about_watch(client, text, notes, on_token)
+
+            reply = _run(say()) or "Sorry, I couldn't put that into words."
+        console.print(reply, markup=False, highlight=False)
+        return reply, []
+
     def answer(
         text: str, on_token: Callable[[str], None] | None
     ) -> tuple[str, list[Any]]:
@@ -1828,6 +1859,8 @@ def _voice_handler(
             kind = brain.focus_request(text)
             if kind is not None:
                 return _run(about_focus(text, kind, on_token))
+            if brain.watch_request(text):
+                return about_watch(text, on_token)
         direct = None
         steps = None
         if settings.fast_paths:
@@ -2025,6 +2058,7 @@ def _voice_handler(
         return reply, list(result.events)
 
     handler.forget = conversation.clear  # type: ignore[attr-defined]
+    handler.busy = busy.is_set  # type: ignore[attr-defined]
     return handler
 
 
@@ -2439,6 +2473,7 @@ def voice_listen(
 
     # So "what does this mean" uses a highlight made just now, not one from an hour ago.
     CLOCK.start()
+    watcher = _start_watcher(settings, console, getattr(handler, "busy", None))
     try:
         with MicSource(settings.mic_device) as mic:
             session = VoiceSession(
@@ -2468,10 +2503,46 @@ def voice_listen(
         console.print("Stopped listening.")
     finally:
         CLOCK.stop()
+        if watcher is not None:
+            watcher.stop()
         if settings.orb:
             from dumbledore.voice import orb as orb_state
 
             orb_state.publish("idle")
+
+
+def _start_watcher(
+    settings: Settings, console: Console, is_busy: Callable[[], bool] | None
+) -> Any:
+    """The screen watcher, if it is turned on (it needs screen capture on as well)."""
+    if not settings.screen_watch:
+        return None
+    if not settings.screen_capture:
+        console.print(
+            "screen_watch needs screen_capture = true as well; not watching.",
+            markup=False,
+        )
+        return None
+    from dumbledore.assembly import _vision_client
+    from dumbledore.desktop import watch
+    from dumbledore.voice.session import is_muted
+
+    watcher = watch.ScreenWatcher(
+        _vision_client(settings),
+        settings.vision_model,
+        settings.data_dir / "captures",
+        settings.screen_watch_seconds,
+        is_muted=lambda: is_muted(settings.data_dir),
+        is_busy=is_busy or (lambda: False),
+    )
+    watcher.start()
+    watch.WATCHER = watcher
+    console.print(
+        f"Watching the screen every {settings.screen_watch_seconds:g} s while voice "
+        "is on; notes stay in memory only. Turn off with screen_watch = false.",
+        markup=False,
+    )
+    return watcher
 
 
 @app.command()
