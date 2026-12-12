@@ -250,9 +250,7 @@ def test_a_change_needs_one_spoken_yes(tmp_path: Path) -> None:
     step = {"tool": "write_file", "args": {"path": str(target), "content": "hi"}}
     _, questions, _ = _ask(tmp_path, step, [True])
     assert target.read_text() == "hi"
-    assert len(questions) == 1 and questions[0].startswith(
-        "Should I write file with path"
-    )
+    assert questions == [f"Should I write file with path {target}? Say yes or no."]
 
 
 def test_a_no_leaves_it_alone(tmp_path: Path) -> None:
@@ -345,15 +343,62 @@ def _voice(tmp_path: Path, monkeypatch, answer):
     return handler, asked
 
 
-def test_a_claim_with_no_tool_call_is_not_repeated(tmp_path: Path, monkeypatch) -> None:
+def test_a_described_action_is_asked_for_once_more(tmp_path: Path, monkeypatch) -> None:
+    from test_voice_memory import wrote
+
     from dumbledore.agent.loop import AgentResult
 
-    handler, _ = _voice(
-        tmp_path, monkeypatch, AgentResult(ok=True, answer="Opening Spotify now.")
+    done = AgentResult(ok=True, answer="Saved it.", events=[wrote("/d/a.txt")])
+    handler, asked = _voice_many(
+        tmp_path,
+        monkeypatch,
+        [AgentResult(ok=True, answer="I will create the file now."), done],
+    )
+    assert handler("make a file called a") == "Saved it."
+    assert len(asked) == 2 and "Do it now with a tool call" in asked[1]
+
+
+def test_a_second_description_is_still_not_read_out(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from dumbledore.agent.loop import AgentResult
+
+    handler, asked = _voice_many(
+        tmp_path,
+        monkeypatch,
+        [AgentResult(ok=True, answer="Opening Spotify now.")] * 2,
     )
     assert handler("open spotify") == (
         "I didn't manage to do that. Could you say it again, more simply?"
     )
+    assert len(asked) == 2  # asked once more, never in a loop
+
+
+def _voice_many(tmp_path: Path, monkeypatch, answers):
+    from dumbledore import cli
+
+    answers = list(answers)
+    asked: list[str] = []
+
+    async def fake_ask(settings, question, console, client, **kw):
+        asked.append(question)
+        return answers.pop(0)
+
+    monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
+    monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
+    handler = cli._voice_handler(
+        Settings(data_dir=tmp_path, fast_paths=False), Console(quiet=True), False
+    )
+    return handler, asked
+
+
+def test_spoken_questions_leave_out_contents_and_edits() -> None:
+    from dumbledore.cli import spoken_action
+
+    edits = {"path": "/n.txt", "edits": [{"old": "a", "new": "b"}]}
+    assert spoken_action("apply_patch", edits) == "apply patch with path /n.txt"
+    written = {"path": "/n.txt", "content": "x", "overwrite": False}
+    assert spoken_action("write_file", written) == "write file with path /n.txt"
 
 
 def test_only_the_name_gets_a_yes(tmp_path: Path, monkeypatch) -> None:

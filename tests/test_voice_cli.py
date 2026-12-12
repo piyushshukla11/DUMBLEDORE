@@ -139,6 +139,8 @@ def fake_model(monkeypatch, tools_seen: list[str], replies: list[dict]) -> None:
             s.base_url, s.model, transport=httpx.MockTransport(handler)
         ),
     )
+    # The start-up model check would use up a reply meant for the request.
+    monkeypatch.setattr(cli, "_check_models", lambda settings, console: None)
 
 
 def test_listen_once_end_to_end(env: Path, monkeypatch) -> None:

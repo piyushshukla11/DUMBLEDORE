@@ -315,6 +315,7 @@ async def _run_agent(
     action_log: ActionLog | None = None,
     transcript: list[ChatMessage] | None = None,
     plans: bool = True,
+    history: list[ChatMessage] | None = None,
 ) -> AgentResult:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
@@ -328,6 +329,9 @@ async def _run_agent(
                 role="system",
                 content=build_system_prompt(registry, memory, can_escalate, plans),
             ),
+            # Earlier turns of the same conversation, after the fixed instructions so the
+            # server can still reuse its work on those.
+            *(history or []),
             ChatMessage(
                 role="user", content=question + (f"\n\n{handoff}" if handoff else "")
             ),

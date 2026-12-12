@@ -349,7 +349,8 @@ def _show_answer(console: Console, result: AgentResult) -> None:
 
 
 def spoken_action(tool_name: str, args: dict[str, Any]) -> str:
-    """What is about to happen, in words that can be read aloud."""
+    """What is about to happen, in words that can be read aloud: the tool and its short
+    arguments (a path, a name), never file contents or lists of edits."""
     from dumbledore.agent.loop import clean_line
 
     if "command" in args:
@@ -358,7 +359,11 @@ def spoken_action(tool_name: str, args: dict[str, Any]) -> str:
         shown = ", ".join(
             f"{key} {value}"
             for key, value in args.items()
-            if value is not False and value not in (None, "", [], {})
+            if isinstance(value, str | int | float)
+            and not isinstance(value, bool)
+            and value != ""
+            and len(str(value)) <= 80
+            and key not in ("content", "text", "body", "data")
         )
         text = tool_name.replace("_", " ") + (f" with {shown}" if shown else "")
     return clean_line(text)[:160]
@@ -385,6 +390,7 @@ async def _ask_with_client(
     handoff: str | None = None,
     on_token: Callable[[str], None] | None = None,
     confirm_aloud: Callable[[str], bool] | None = None,
+    history: list[Any] | None = None,
 ) -> AgentResult:
     from dumbledore.agent.loop import run_agent
     from dumbledore.assembly import build_registry, memory_context
@@ -474,6 +480,7 @@ async def _ask_with_client(
         # Measured: with a plan step a small model invents tool calls for plain questions
         # ("explain gravity" listed reminders) and takes 3 to 7 calls; without it, one.
         plans=not voice,
+        history=history,
     )
 
 
@@ -1632,6 +1639,34 @@ def _prime_voice_prompt(
     threading.Thread(target=work, daemon=True).start()
 
 
+def missing_models(settings: Settings, installed: list[str]) -> list[str]:
+    """Configured models the server does not have ("name" and "name:latest" are one)."""
+    have = set(installed) | {name.removesuffix(":latest") for name in installed}
+    wanted = [settings.model, settings.chat_model]
+    if settings.screen_capture:
+        wanted.append(settings.vision_model)
+    return [name for name in wanted if name and name not in have]
+
+
+def _check_models(settings: Settings, console: Console) -> None:
+    """Say at start, not on the first request, when a configured model is missing."""
+    try:
+        installed = _run(_run_doctor(settings))
+    except Exception:  # noqa: BLE001 - only advice: it must never stop the listener
+        console.print(
+            f"Could not reach the model server at {settings.base_url}; "
+            "requests will fail until it is running.",
+            markup=False,
+        )
+        return
+    for name in missing_models(settings, installed):
+        console.print(
+            f"The model {name!r} is not installed. Run: ollama pull {name} "
+            "(or change it in ~/.config/dumbledore/config.toml).",
+            markup=False,
+        )
+
+
 def _voice_handler(
     settings: Settings,
     console: Console,
@@ -1641,16 +1676,26 @@ def _voice_handler(
     """What happens to one spoken request: instant requests need no model, the rest go to it."""
     from dumbledore.tools.web import known_sites
     from dumbledore.voice import earcons
+    from dumbledore.voice.memory import Conversation
     from dumbledore.voice.session import spoken_request
+
+    conversation = Conversation()
 
     def handler(text: str, on_token: Callable[[str], None] | None = None) -> str:
         console.print(f"You said: {text}", markup=False)
+        reply, events = answer(text, on_token)
+        conversation.add(text, reply, events)
+        return reply
+
+    def answer(
+        text: str, on_token: Callable[[str], None] | None
+    ) -> tuple[str, list[Any]]:
         from dumbledore.agent.smalltalk import plain
 
         if not plain(
             re.sub(re.escape(settings.wake_name), " ", text, flags=re.IGNORECASE)
         ):
-            return "Yes?"  # only the name was heard
+            return "Yes?", []  # only the name was heard
         direct = None
         steps = None
         if settings.fast_paths:
@@ -1684,13 +1729,14 @@ def _voice_handler(
                 told = _run(chat())
             if told is not None:
                 console.print(told, markup=False, highlight=False)
-                return told
+                return told, []
 
         async def go() -> AgentResult:
             if direct is not None:
                 return await _ask_with_client(
                     settings, text, console, direct, voice=True, max_steps=3
                 )
+            earlier = conversation.messages()
             async with _make_voice_client(settings) as client:
                 return await _ask_with_client(
                     settings,
@@ -1701,16 +1747,50 @@ def _voice_handler(
                     allow_actions=allow_actions,
                     on_token=on_token,
                     confirm_aloud=confirm[0] if confirm else None,
+                    history=earlier,
+                )
+
+        async def act_now() -> AgentResult:
+            # The model said what it would do but did not do it. Asked once more, it
+            # usually makes the call; if not, the reply is still not read out.
+            async with _make_voice_client(settings) as client:
+                return await _ask_with_client(
+                    settings,
+                    spoken_request(text)
+                    + "\n\n(Your last reply only described the action. Do it now with "
+                    "a tool call, or answer plainly that you cannot.)",
+                    console,
+                    client,
+                    voice=True,
+                    allow_actions=allow_actions,
+                    on_token=on_token,
+                    confirm_aloud=confirm[0] if confirm else None,
+                    history=conversation.messages(),
                 )
 
         try:
             result = _run(go())
+            if (
+                direct is None
+                and result.ok
+                and not result.events
+                and claims_an_action(result.answer)
+            ):
+                console.print(
+                    f"(not said: {result.answer})", markup=False, highlight=False
+                )
+                result = _run(act_now())
         except LLMError as exc:
             if settings.voice_sounds:
                 earcons.play("error", settings.data_dir / "sounds")
-            message = f"The model failed: {exc}"
             console.print(f"{type(exc).__name__}: {exc}", markup=False, highlight=False)
-            return message
+            if "not found" in str(exc) and settings.model in str(exc):
+                missing = (
+                    f"The model {settings.model} is not installed. "
+                    f"Run ollama pull {settings.model}, or set another model."
+                )
+                return missing, []
+            return f"The model failed: {exc}", []
         if not result.ok and settings.voice_sounds:
             earcons.play("error", settings.data_dir / "sounds")
         reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
@@ -1723,8 +1803,9 @@ def _voice_handler(
             console.print(f"(not said: {reply})", markup=False, highlight=False)
             reply = "I didn't manage to do that. Could you say it again, more simply?"
         console.print(reply, markup=False, highlight=False)
-        return reply
+        return reply, list(result.events)
 
+    handler.forget = conversation.clear  # type: ignore[attr-defined]
     return handler
 
 
@@ -2094,6 +2175,8 @@ def voice_listen(
     def status(name: str) -> None:
         repeated = name == last["name"]
         last["name"] = name
+        if name == "waiting":
+            handler.forget()  # the conversation is over: start the next one fresh
         if name == "hearing":
             if settings.orb:
                 from dumbledore.voice import orb as orb_state
@@ -2123,6 +2206,8 @@ def voice_listen(
     gate = _voice_gate(settings, console)
     transcriber = WhisperTranscriber(settings.whisper_model)
     _preload_models(transcriber, getattr(detector, "transcriber", None))
+    if settings.backend == "ollama":
+        _check_models(settings, console)
     _prime_voice_prompt(settings, allow_actions)
     console.print(
         "Voice is on. The microphone only records after the wake word, and audio is never saved. "
