@@ -1438,9 +1438,7 @@ def voice_test_hearing(
             settings.whisper_model, prompt=speech_prompt(settings)
         ),
         "without the word list": WhisperTranscriber(settings.whisper_model),
-        "name listener's model": WhisperTranscriber(
-            settings.name_wake_model, prompt=settings.wake_name
-        ),
+        "name listener's model": _name_listener(settings),
     }
     wrong = dict.fromkeys(setups, 0)
     total = 0
@@ -1593,15 +1591,31 @@ def voice_unmute() -> None:
     Console().print("Microphone unmuted.")
 
 
-def _make_detector(settings: Settings) -> Any:
+def _name_listener(settings: Settings, main: Any = None) -> Any:
+    """The speech model that listens for the name: the main one when they match."""
+    from dumbledore.voice.stt import PhraseTranscriber
+
+    if settings.name_listener_model == settings.whisper_model:
+        if main is None:
+            main = WhisperTranscriber(
+                settings.whisper_model, prompt=speech_prompt(settings)
+            )
+        return PhraseTranscriber(main)
+    # The name is given to the speech model as a hint, so it is spelled right.
+    return WhisperTranscriber(
+        settings.name_listener_model, prompt=settings.wake_name, vad=False
+    )
+
+
+def _make_detector(settings: Settings, main: Any = None) -> Any:
     if settings.wake_mode == "name":
         from dumbledore.voice.namewake import NameDetector, load_aliases
+        from dumbledore.voice.stt import PhraseTranscriber
 
-        # The name is also given to the speech model as a hint, so it is spelled right.
+        listener = _name_listener(settings, main)
         return NameDetector(
-            WhisperTranscriber(
-                settings.name_wake_model, prompt=settings.wake_name, vad=False
-            ),
+            listener,
+            final=isinstance(listener, PhraseTranscriber),
             name=settings.wake_name,
             # Spellings this owner's voice produced when they ran `voice calibrate-name`.
             aliases=load_aliases(settings.data_dir),
@@ -2216,9 +2230,7 @@ def _calibrate_name(settings: Settings, console: Console) -> None:
         markup=False,
         soft_wrap=True,
     )
-    transcriber = WhisperTranscriber(
-        settings.name_wake_model, prompt=settings.wake_name
-    )
+    transcriber = _name_listener(settings)
     with MicSource(settings.mic_device) as mic:
         found = namewake.calibrate(
             mic.frames(),
@@ -2453,13 +2465,15 @@ def voice_listen(
 
             earcons.play("wake", settings.data_dir / "sounds")
 
-    detector = _EnterDetector() if push_to_talk else _make_detector(settings)
-    if show_heard and hasattr(detector, "on_heard"):
-        detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
-    gate = _voice_gate(settings, console)
     transcriber = WhisperTranscriber(
         settings.whisper_model, prompt=speech_prompt(settings)
     )
+    detector = (
+        _EnterDetector() if push_to_talk else _make_detector(settings, transcriber)
+    )
+    if show_heard and hasattr(detector, "on_heard"):
+        detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
+    gate = _voice_gate(settings, console)
     _preload_models(transcriber, getattr(detector, "transcriber", None))
     if settings.backend == "ollama":
         _check_models(settings, console)

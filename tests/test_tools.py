@@ -150,7 +150,9 @@ def test_run_command_timeout_kills_process_group(tmp_path: Path) -> None:
         tool.run(
             RunCommandArgs(
                 command=f'"{sys.executable}" -c "{script}"',
-                timeout=0.3,
+                # Long enough for the child to start and write its pid on a busy
+                # machine; 0.3 s sometimes was not.
+                timeout=1.5,
             )
         )
     )
@@ -164,8 +166,11 @@ def test_run_command_timeout_kills_process_group(tmp_path: Path) -> None:
             os.kill(child_pid, 0)
         except ProcessLookupError:
             break
-        stat_file = Path(f"/proc/{child_pid}/stat")
-        if stat_file.exists() and ") Z " in stat_file.read_text(encoding="utf-8"):
+        try:
+            stat = Path(f"/proc/{child_pid}/stat").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            break  # gone between the two checks
+        if ") Z " in stat:
             break
         time.sleep(0.02)
     else:

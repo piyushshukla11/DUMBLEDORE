@@ -540,7 +540,7 @@ class VoiceSession:
         words after the name deserve the better one. Falls back to the first reading
         when the name is not found again."""
         find = getattr(self._detector, "request_in", None)
-        if not phrase or find is None:
+        if not phrase or find is None or getattr(self._detector, "final", False):
             return carry
         better = find(self._transcriber.transcribe(phrase))
         return better if better else carry
