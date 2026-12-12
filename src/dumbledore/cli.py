@@ -1878,6 +1878,12 @@ def _voice_handler(
         if not result.ok and settings.voice_sounds:
             earcons.play("error", settings.data_dir / "sounds")
         reply = result.answer if result.ok else f"Sorry, that failed. {result.error}"
+        if direct is not None and result.ok and result.events:
+            from dumbledore.voice.speakable import speakable
+
+            event = result.events[0]
+            if event.result is not None and event.result.ok:
+                reply = speakable(event.tool, reply, event.args)
         if "<tool_output" in reply:
             # The model repeated a tool's raw output instead of answering.
             console.print(f"(not said: {reply})", markup=False, highlight=False)
