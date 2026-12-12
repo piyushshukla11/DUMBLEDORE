@@ -155,7 +155,7 @@ def _handler(tmp_path: Path, monkeypatch, chat_model: str | None, small: Any):
     monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     monkeypatch.setattr(cli, "_make_chat_client", lambda settings: SmallClient())
-    settings = Settings(data_dir=tmp_path, chat_model=chat_model)
+    settings = Settings(data_dir=tmp_path, chat_model=chat_model, voice_router=False)
     return cli._voice_handler(settings, Console(quiet=True), False), asked
 
 
@@ -274,7 +274,9 @@ def test_a_model_failure_is_written_down_as_well_as_spoken(
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     console = Console(record=True, width=120)
     handler = cli._voice_handler(
-        Settings(data_dir=tmp_path, fast_paths=False, voice_sounds=False),
+        Settings(
+            data_dir=tmp_path, fast_paths=False, voice_sounds=False, voice_router=False
+        ),
         console,
         False,
     )

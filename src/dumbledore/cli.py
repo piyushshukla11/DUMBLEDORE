@@ -184,6 +184,14 @@ def _make_client(settings: Settings) -> LLMClient:
     )
 
 
+def _make_brain_client(settings: Settings) -> LLMClient:
+    """The model for spoken questions and single tool calls (see voice/brain.py)."""
+    client = _make_voice_client(settings)
+    if settings.brain_model and hasattr(client, "model"):
+        client.model = settings.brain_model
+    return client
+
+
 def _make_voice_client(settings: Settings) -> LLMClient:
     client = _make_client(settings)
     if hasattr(client, "max_tokens"):
@@ -1815,10 +1823,91 @@ def _voice_handler(
                 console.print(told, markup=False, highlight=False)
                 return told, []
 
+        async def routed() -> tuple[str, list[Any]] | None:
+            """A question or a single task, done by a model given only that job."""
+            from dumbledore.agent.fastpath import FastPathLLM
+            from dumbledore.assembly import build_registry
+            from dumbledore.voice import brain
+            from dumbledore.voice.speakable import speakable
+
+            job = brain.route(text, has_history=len(conversation) > 0)
+            if job == brain.AGENT:
+                return None
+            earlier = conversation.messages()
+            async with _make_brain_client(settings) as client:
+                if job == brain.QUESTION:
+                    said = await brain.answer(client, text, earlier, on_token)
+                    return (said, []) if said else None
+                registry, _ = build_registry(
+                    settings, client, restricted=True, allow_actions=allow_actions
+                )
+                from dumbledore.tools.apps import installed_apps, spoken_names
+
+                picked = await brain.pick_tool(
+                    client,
+                    text,
+                    registry,
+                    earlier,
+                    apps=spoken_names(installed_apps()),
+                    sites=known_sites(settings.site_shortcuts),
+                )
+                if picked is None:
+                    return None
+                if isinstance(picked, str):
+                    return picked, []  # the words made no sense: ask
+                console.print(
+                    f"(one step: {picked.tool} {_format_args(picked.args)})",
+                    markup=False,
+                    highlight=False,
+                )
+                done = await _ask_with_client(
+                    settings,
+                    text,
+                    console,
+                    FastPathLLM(picked),
+                    voice=True,
+                    allow_actions=allow_actions,
+                    max_steps=3,
+                    confirm_aloud=confirm[0] if confirm else None,
+                )
+                events = list(done.events)
+                if not events:
+                    return None
+                event = events[0]
+                if not event.approved:
+                    return "", events  # the owner said no, and has already heard "okay"
+                if event.result is None or not event.result.ok:
+                    return None  # the full agent can try another way
+                output = event.result.output
+                if event.tool in ("list_dir", "find_file"):
+                    reply = speakable(event.tool, output, event.args)
+                else:
+                    reply = await brain.phrase(client, text, event.tool, output)
+                return (reply or output[:300]), events
+
+        if direct is None and settings.voice_router:
+            try:
+                handled = _run(routed())
+            except LLMError as exc:
+                console.print(
+                    f"{type(exc).__name__}: {exc}", markup=False, highlight=False
+                )
+                handled = None
+            if handled is not None:
+                console.print(handled[0], markup=False, highlight=False)
+                return handled
+
         async def go() -> AgentResult:
             if direct is not None:
                 return await _ask_with_client(
-                    settings, text, console, direct, voice=True, max_steps=3
+                    settings,
+                    text,
+                    console,
+                    direct,
+                    voice=True,
+                    allow_actions=allow_actions,
+                    max_steps=3,
+                    confirm_aloud=confirm[0] if confirm else None,
                 )
             earlier = conversation.messages()
             async with _make_voice_client(settings) as client:

@@ -102,7 +102,9 @@ def _handler(tmp_path: Path, monkeypatch, answers: list[AgentResult]):
     monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     handler = cli._voice_handler(
-        Settings(data_dir=tmp_path, fast_paths=False), Console(quiet=True), False
+        Settings(data_dir=tmp_path, fast_paths=False, voice_router=False),
+        Console(quiet=True),
+        False,
     )
     return handler, seen
 
@@ -207,7 +209,11 @@ def test_a_missing_model_is_said_plainly(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     handler = cli._voice_handler(
         Settings(
-            data_dir=tmp_path, fast_paths=False, voice_sounds=False, model="qwen2.5:7b"
+            data_dir=tmp_path,
+            fast_paths=False,
+            voice_sounds=False,
+            model="qwen2.5:7b",
+            voice_router=False,
         ),
         Console(quiet=True),
         False,

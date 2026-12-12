@@ -79,7 +79,9 @@ def test_the_voice_handler_adds_the_note_only_for_the_model(
     monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
     monkeypatch.setattr(cli, "_make_client", lambda settings: NullClient())
     handler = cli._voice_handler(
-        Settings(data_dir=tmp_path, fast_paths=False), Console(quiet=True), False
+        Settings(data_dir=tmp_path, fast_paths=False, voice_router=False),
+        Console(quiet=True),
+        False,
     )
     assert handler("what is the capital of france") == "done"
     assert asked and asked[0].endswith(SPOKEN_NOTE)

@@ -338,7 +338,9 @@ def _voice(tmp_path: Path, monkeypatch, answer):
     monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     handler = cli._voice_handler(
-        Settings(data_dir=tmp_path, fast_paths=False), Console(quiet=True), False
+        Settings(data_dir=tmp_path, fast_paths=False, voice_router=False),
+        Console(quiet=True),
+        False,
     )
     return handler, asked
 
@@ -387,7 +389,9 @@ def _voice_many(tmp_path: Path, monkeypatch, answers):
     monkeypatch.setattr(cli, "_ask_with_client", fake_ask)
     monkeypatch.setattr(cli, "_make_client", lambda settings: Null())
     handler = cli._voice_handler(
-        Settings(data_dir=tmp_path, fast_paths=False), Console(quiet=True), False
+        Settings(data_dir=tmp_path, fast_paths=False, voice_router=False),
+        Console(quiet=True),
+        False,
     )
     return handler, asked
 

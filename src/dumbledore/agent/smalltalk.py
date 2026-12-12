@@ -127,9 +127,124 @@ def disk_answer(text: str, folder: Path | None = None) -> str | None:
     return f"{free:.0f} gigabytes are free, {usage.used / usage.total:.0%} used."
 
 
+_UNITS = {
+    w: n
+    for n, w in enumerate(
+        [
+            "zero",
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+            "thirteen",
+            "fourteen",
+            "fifteen",
+            "sixteen",
+            "seventeen",
+            "eighteen",
+            "nineteen",
+        ]
+    )
+}
+_TENS = {
+    w: 10 * n
+    for n, w in enumerate(
+        ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"],
+        2,
+    )
+}
+_SCALES = {"hundred": 100, "thousand": 1_000, "million": 1_000_000}
+_OPS = {
+    "plus": "+",
+    "add": "+",
+    "minus": "-",
+    "less": "-",
+    "times": "*",
+    "multiplied by": "*",
+    "x": "*",
+    "into": "*",
+    "divided by": "/",
+    "over": "/",
+}
+
+
+def spoken_number(words: list[str]) -> float | None:
+    """ "two hundred and fifteen" -> 215, "3.5" -> 3.5. None if it is not a number."""
+    if len(words) == 1:
+        try:
+            return float(words[0].replace(",", ""))
+        except ValueError:
+            pass
+    total = current = 0
+    seen = False
+    for word in words:
+        if word == "and" and seen:
+            continue
+        if word in _UNITS:
+            current += _UNITS[word]
+        elif word in _TENS:
+            current += _TENS[word]
+        elif word == "hundred" and seen:
+            current = (current or 1) * 100
+        elif word in ("thousand", "million") and seen:
+            total += (current or 1) * _SCALES[word]
+            current = 0
+        else:
+            return None
+        seen = True
+    return float(total + current) if seen else None
+
+
+def _said(number: float) -> str:
+    if number == int(number):
+        return f"{int(number):,}"
+    return f"{number:,.4f}".rstrip("0").rstrip(".")
+
+
+def math_answer(text: str) -> str | None:
+    """Plain arithmetic on two numbers, said in words or digits: exact, unlike a model."""
+    lowered = text.lower()
+    for name in NAMES:
+        lowered = re.sub(rf"\b{name}\b", " ", lowered)
+    lowered = lowered.replace("*", " x ").replace("+", " plus ")
+    words = " ".join(re.sub(r"[^a-z0-9.,' ]", " ", lowered).split()).strip(" .,")
+    words = words.replace("multiplied by", "multiplied_by").replace(
+        "divided by", "divided_by"
+    )
+    found = re.fullmatch(
+        r"(?:what(?:'s| is)|how much is|calculate|compute) (?P<a>[a-z0-9., ]+?) "
+        r"(?P<op>plus|minus|less|times|x|into|over|multiplied_by|divided_by) (?P<b>[a-z0-9., ]+)",
+        words,
+    )
+    if not found:
+        return None
+    a = spoken_number(found.group("a").split())
+    b = spoken_number(found.group("b").split())
+    if a is None or b is None:
+        return None
+    op = _OPS[found.group("op").replace("_", " ")]
+    if op == "/" and b == 0:
+        return "You can't divide by zero."
+    result = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else 0.0}[op]
+    return f"{found.group('a').strip()} {found.group('op').replace('_', ' ')} {found.group('b').strip()} is {_said(result)}."
+
+
 def instant_answer(text: str) -> str | None:
     """Anything the computer itself can answer exactly, with no model."""
-    return clock_answer(text) or battery_answer(text) or disk_answer(text)
+    return (
+        clock_answer(text)
+        or battery_answer(text)
+        or disk_answer(text)
+        or math_answer(text)
+    )
 
 
 async def small_talk_reply(

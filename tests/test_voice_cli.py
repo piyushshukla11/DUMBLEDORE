@@ -141,6 +141,8 @@ def fake_model(monkeypatch, tools_seen: list[str], replies: list[dict]) -> None:
     )
     # The start-up model check would use up a reply meant for the request.
     monkeypatch.setattr(cli, "_check_models", lambda settings, console: None)
+    # These tests are about the full agent path, not the question/task router.
+    monkeypatch.setenv("DUMBLEDORE_VOICE_ROUTER", "false")
 
 
 def test_listen_once_end_to_end(env: Path, monkeypatch) -> None:
