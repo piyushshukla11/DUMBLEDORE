@@ -10,8 +10,10 @@ word, and it gets no tools. Anything else, or any doubt, goes to the main model.
 from __future__ import annotations
 
 import re
+import shutil
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 from dumbledore.llm_errors import LLMError
 
@@ -49,6 +51,20 @@ _DATE = re.compile(
     r"|what day is it(?: today)?|what(?:'s| is) today(?:'s date)?|what is today)"
 )
 
+_BATTERY = re.compile(
+    r"(?:how much battery(?: do i have| is there)?(?: left| remaining)?"
+    r"|what(?:'s| is) (?:my|the) battery(?: level| percentage| status)?(?: now| right now)?"
+    r"|what(?:'s| is) my battery at|battery (?:level|status|percentage)"
+    r"|how(?:'s| is) (?:my|the) battery|is (?:my|the) laptop charging)"
+)
+_DISK = re.compile(
+    r"(?:how much (?:disk |storage |drive )?space (?:do i have )?(?:is )?(?:left|free|available)"
+    r"(?: on (?:my|the) (?:disk|drive|laptop|computer))?"
+    r"|how much (?:disk|storage|drive) (?:space )?(?:do i have )?(?:left|free)"
+    r"|how full is my (?:disk|drive|storage))"
+)
+POWER_SUPPLY = Path("/sys/class/power_supply")
+
 
 def plain(text: str) -> str:
     """Lower case, no names or punctuation, single spaces."""
@@ -77,6 +93,43 @@ def clock_answer(text: str, now: datetime | None = None) -> str | None:
     if _DATE.fullmatch(words):
         return f"It's {moment:%A}, {moment:%B} {moment.day}."
     return None
+
+
+def battery_answer(text: str, root: Path | None = None) -> str | None:
+    """The charge from the kernel's own report, for exactly that question."""
+    if not _BATTERY.fullmatch(plain(text)):
+        return None
+    base = root or POWER_SUPPLY
+    for folder in sorted(base.glob("BAT*")):
+        try:
+            level = int((folder / "capacity").read_text().strip())
+            state = (folder / "status").read_text().strip().lower()
+        except (OSError, ValueError):
+            continue
+        tail = {
+            "charging": ", charging",
+            "discharging": ", not charging",
+            "full": ", full",
+        }
+        return f"The battery is at {level} percent{tail.get(state, '')}."
+    return "This computer does not report a battery."
+
+
+def disk_answer(text: str, folder: Path | None = None) -> str | None:
+    """The free space on the disk that holds your files."""
+    if not _DISK.fullmatch(plain(text)):
+        return None
+    try:
+        usage = shutil.disk_usage(folder or Path.home())
+    except OSError:
+        return None
+    free = usage.free / 1e9
+    return f"{free:.0f} gigabytes are free, {usage.used / usage.total:.0%} used."
+
+
+def instant_answer(text: str) -> str | None:
+    """Anything the computer itself can answer exactly, with no model."""
+    return clock_answer(text) or battery_answer(text) or disk_answer(text)
 
 
 async def small_talk_reply(

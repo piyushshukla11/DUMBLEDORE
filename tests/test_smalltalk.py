@@ -191,3 +191,72 @@ def test_the_time_needs_no_model_at_all(tmp_path: Path, monkeypatch) -> None:
     handler, asked = _handler(tmp_path, monkeypatch, "qwen2.5:0.5b", small)
     reply = handler("what time is it")
     assert reply.startswith("It's ") and asked == [] and small.sent == []
+
+
+def _battery(tmp_path: Path, level: str, state: str) -> Path:
+    folder = tmp_path / "BAT0"
+    folder.mkdir()
+    (folder / "capacity").write_text(level + "\n")
+    (folder / "status").write_text(state + "\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("said", "state", "expected"),
+    [
+        (
+            "how much battery do I have left",
+            "Discharging",
+            "The battery is at 64 percent, not charging.",
+        ),
+        ("what's my battery", "Charging", "The battery is at 64 percent, charging."),
+        (
+            "Dumbledore, how is my battery?",
+            "Full",
+            "The battery is at 64 percent, full.",
+        ),
+        ("is my laptop charging", "Unknown", "The battery is at 64 percent."),
+    ],
+)
+def test_the_battery_comes_from_the_kernel(
+    tmp_path: Path, said: str, state: str, expected: str
+) -> None:
+    from dumbledore.agent.smalltalk import battery_answer
+
+    assert battery_answer(said, _battery(tmp_path, "64", state)) == expected
+
+
+def test_no_battery_is_said_plainly(tmp_path: Path) -> None:
+    from dumbledore.agent.smalltalk import battery_answer
+
+    assert "does not report" in battery_answer("battery status", tmp_path)
+
+
+def test_an_unreadable_battery_is_not_guessed(tmp_path: Path) -> None:
+    from dumbledore.agent.smalltalk import battery_answer
+
+    root = _battery(tmp_path, "not a number", "Charging")
+    assert "does not report" in battery_answer("what's my battery", root)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "battery saver mode on please",
+        "open the battery settings",
+        "how much memory is left",
+    ],
+)
+def test_other_battery_and_space_talk_is_not_instant(said: str, tmp_path: Path) -> None:
+    from dumbledore.agent.smalltalk import battery_answer, disk_answer
+
+    assert battery_answer(said, _battery(tmp_path, "50", "Charging")) is None
+    assert disk_answer(said, tmp_path) is None
+
+
+def test_free_disk_space_is_read_from_the_disk(tmp_path: Path) -> None:
+    from dumbledore.agent.smalltalk import disk_answer
+
+    said = disk_answer("how much disk space is left", tmp_path)
+    assert said is not None and "gigabytes are free" in said and "% used" in said
+    assert disk_answer("how much space do I have free on my drive", tmp_path)
