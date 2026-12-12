@@ -353,7 +353,9 @@ def _project_readme(text: str, home: Any = None) -> FastPath | None:
 def _app_request(text: str, apps: Collection[str]) -> FastPath | None:
     """ "open spotify", "launch the terminal". Only names of installed programs."""
     found = re.fullmatch(
-        r"(?:open|launch|start)(?: up)?(?: the| my)? (?P<a>.{1,60}?)(?: app)?", text
+        r"(?:open|launch|start)(?: up)?(?: the| my)? (?P<a>.{1,60}?)"
+        r"(?: app| application| program| browser)?",
+        text,
     )
     if found and found.group("a") in apps:
         return FastPath("open_app", {"name": found.group("a")})
@@ -390,6 +392,12 @@ def match_fast_path(
                 return found
     if re.match(r"remind me\b", text):
         return _reminder(request)
+    if re.fullmatch(
+        r"what (?:do you|did i tell you|have i told you)(?: remember| know)?"
+        r"(?: about me| of me)?|what do you remember|tell me what you remember(?: about me)?",
+        text,
+    ):
+        return FastPath("recall", {"query": "me"})
     site_names = set(DEFAULT_SITES) if sites is None else set(sites)
     return (
         _folder_request(text)

@@ -340,6 +340,18 @@ While it is speaking you can cut it off by saying the wake word again (with a tr
 
 `--speak` (or `speak_replies = true`) uses Piper when it and a voice are there, otherwise a system voice such as espeak-ng; with neither the reply is shown as a notification. Set `piper_model` to use another voice. Piper is GPL-licensed software you install yourself, and each voice has its own licence; neither is bundled.
 
+**Each model gets one small job.** A spoken request that no rule answers is sorted by its words: a question goes to a model with no tools at all ("answer in one or two sentences"), streamed straight to speech; a task ("make a text file called shopping list", "what's the git status of my dumbledore project") gets exactly one tool call in a strict format that cannot be a reply, run through the same approvals, and its result is put into one sentence; nonsense gets a question back; anything else still goes to the full agent. Before the call runs, names are checked against this computer: a project said by name becomes its folder, a program asked for as a website is opened as the program, and an unknown name is asked about. Spoken arithmetic ("what is two hundred times fifteen") is worked out exactly, with no model, and "what do you remember about me" reads your saved notes.
+
+Measured on this laptop (Intel graphics) with 39 typical requests through the voice code, approvals answered no and apps and sites faked:
+
+| | right | median time | slowest |
+|---|---|---|---|
+| before, full agent with `qwen2.5:3b` | 21 of the 30 the rules did not answer | 3.3 s (average) | 50 s |
+| now, `brain_model` = `qwen2.5:3b` | 39 of 39 | 0.71 s | 5.4 s |
+| now, `brain_model` = `qwen2.5:0.5b` | 35 of 39 | 0.36 s | 7.7 s |
+
+With no tools in the prompt the 3B answered 10 of 10 questions in about 0.5 s and the 0.5B 8 of 10 in about 0.4 s; the 0.5B's misses were facts (the sky, a sum before the calculator rule). On a computer without a graphics chip the 3B is several times slower, so there `brain_model = "qwen2.5:0.5b"` keeps replies fast at some cost in accuracy. `voice_router = false` sends everything to the full agent as before.
+
 **Everyday requests with no model.** These are matched by fixed rules and run in well under a second (measured 0.04 to 0.4 s here):
 - searches: "open YouTube and search about Eminem", "play a video about chess", "play some music by Arijit Singh", "google the eiffel tower", "look up …", "search for …", "what's the weather in Delhi" open the right results page; anything that mentions your own things ("search for my resume") is never sent to the web;
 - folders: "what's in my downloads folder", "show me my documents" list Downloads, Documents, Desktop, Pictures, Music, Videos or home, read out newest first and briefly;
@@ -459,6 +471,8 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `speak_replies` | `DUMBLEDORE_SPEAK_REPLIES` | `false` |
 | `chat_model` | `DUMBLEDORE_CHAT_MODEL` | unset (a tiny model for greetings and thanks in voice only; see Instant answers by voice) |
 | `voice_allow_actions` | `DUMBLEDORE_VOICE_ALLOW_ACTIONS` | `false` (shell commands and desktop tools by voice; each is asked aloud, twice for anything that may not be undoable) |
+| `voice_router` | `DUMBLEDORE_VOICE_ROUTER` | `true` (questions to a model with no tools, tasks as one tool call, the rest to the full agent) |
+| `brain_model` | `DUMBLEDORE_BRAIN_MODEL` | unset: `model` (for example `qwen2.5:0.5b` on a computer without a graphics chip) |
 | `mic_device` | `DUMBLEDORE_MIC_DEVICE` | unset (system default; part of a name from `dumbledore voice devices`) |
 | `speech_words` | config file only | Dumbledore, Brave, Chromium, YouTube, Spotify, Google (a hint for speech to text) |
 | `piper_model` | `DUMBLEDORE_PIPER_MODEL` | unset |

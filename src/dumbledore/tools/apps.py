@@ -132,7 +132,17 @@ def find_app(wanted: str, apps: Mapping[str, App]) -> App | None:
     ):
         if candidates:
             return candidates[0]
-    return None
+    return _first_words(apps).get(name)
+
+
+def _first_words(apps: Mapping[str, App]) -> dict[str, App]:
+    """ "brave" for "Brave Origin": the first word of a name, when only one program has it."""
+    seen: dict[str, list[App]] = {}
+    for app in apps.values():
+        words = app.name.lower().split()
+        if len(words) > 1 and len(words[0]) >= 3:
+            seen.setdefault(words[0], []).append(app)
+    return {word: found[0] for word, found in seen.items() if len(found) == 1}
 
 
 def spoken_names(apps: Mapping[str, App]) -> set[str]:
@@ -141,6 +151,7 @@ def spoken_names(apps: Mapping[str, App]) -> set[str]:
     for app in apps.values():
         names.update({app.id, app.name.lower(), app.id.rsplit(".", 1)[-1]})
     names.update(alias for alias, ids in ALIASES.items() if any(i in apps for i in ids))
+    names.update(_first_words(apps))
     return names
 
 

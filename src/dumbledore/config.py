@@ -44,6 +44,11 @@ class Settings(BaseModel):
     # Shell commands and every tool by voice (as `voice listen --allow-actions`). Each
     # action is still asked aloud, twice for anything that may not be undoable.
     voice_allow_actions: bool = False
+    # Spoken requests: questions get a model with no tools, tasks one forced tool call,
+    # and only the rest the full agent. `brain_model` is the model for those two jobs
+    # (unset: `model`); a small one such as qwen2.5:0.5b suits a laptop with no GPU.
+    voice_router: bool = True
+    brain_model: str | None = None
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -135,7 +140,7 @@ class Settings(BaseModel):
     def _strip_fast_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else None
 
-    @field_validator("fast_model", "chat_model", mode="before")
+    @field_validator("fast_model", "chat_model", "brain_model", mode="before")
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
         return value or None
@@ -207,6 +212,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_FAST_MODEL": "fast_model",
         "DUMBLEDORE_FAST_BASE_URL": "fast_base_url",
         "DUMBLEDORE_CHAT_MODEL": "chat_model",
+        "DUMBLEDORE_BRAIN_MODEL": "brain_model",
+        "DUMBLEDORE_VOICE_ROUTER": "voice_router",
         "DUMBLEDORE_VOICE_ALLOW_ACTIONS": "voice_allow_actions",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
