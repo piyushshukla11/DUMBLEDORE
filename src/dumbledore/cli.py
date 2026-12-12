@@ -1603,12 +1603,12 @@ def _voice_handler(settings: Settings, console: Console, allow_actions: bool):
 
         if direct is None and settings.fast_paths:
             from dumbledore.agent.smalltalk import (
-                clock_answer,
+                instant_answer,
                 is_small_talk,
                 small_talk_reply,
             )
 
-            told = clock_answer(text)
+            told = instant_answer(text)
             if told is None and settings.chat_model and is_small_talk(text):
 
                 async def chat() -> str | None:
