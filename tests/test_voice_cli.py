@@ -153,11 +153,16 @@ def test_listen_once_end_to_end(env: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         cli,
         "WhisperTranscriber",
-        lambda m: type("T", (), {"transcribe": lambda s, p: "what time is it"})(),
+        lambda m: type(
+            "T", (), {"transcribe": lambda s, p: "what is the tallest mountain"}
+        )(),
     )
     res = runner.invoke(app, ["voice", "listen", "--once"])
     assert res.exit_code == 0
-    assert "MIC LIVE" in res.stdout and "You said: what time is it" in res.stdout
+    assert (
+        "MIC LIVE" in res.stdout
+        and "You said: what is the tallest mountain" in res.stdout
+    )
     assert "It is noon." in res.stdout
     system_prompt = seen[0]
     assert '"name":"read_file"' in system_prompt
