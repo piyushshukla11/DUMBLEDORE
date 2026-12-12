@@ -19,6 +19,7 @@ from dumbledore.tools.base import Risk, Tool, ToolRegistry, ToolResult
 from dumbledore.tools.code import ApplyPatchTool, RepoMapTool, RunTestsTool
 from dumbledore.tools.desktop import ClickTool, KeyTool, OpenAppTool, TypeTool
 from dumbledore.tools.files import MoveFileTool, WriteFileTool
+from dumbledore.tools.find import FindFileTool
 from dumbledore.tools.git import (
     BranchSummaryTool,
     CommitMessageTool,
@@ -291,6 +292,7 @@ def register_builtin_tools(
     registry.register(ReadFileTool(allowed_roots=allowed_roots))
     registry.register(ListDirTool(allowed_roots=allowed_roots))
     registry.register(RunCommandTool(allowed_roots=allowed_roots))
+    registry.register(FindFileTool(allowed_roots=allowed_roots))
     if data_dir is not None:
         registry.register(
             SearchFilesTool(data_dir=data_dir, allowed_roots=allowed_roots)

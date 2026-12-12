@@ -180,8 +180,13 @@ def _site_request(text: str, names: Collection[str]) -> FastPath | None:
     if opened:
         return FastPath("open_site", {"site": opened.group("s")})
     for pattern in (
-        rf"(?:search|look up|find)(?: for)? (?P<q>.{{1,100}}?) (?:on|in) (?P<s>{site})",
-        rf"search (?P<s>{site}) for (?P<q>.{{1,100}})",
+        rf"(?:search|look up|find)(?: for| about)? (?P<q>.{{1,100}}?) (?:on|in) (?P<s>{site})",
+        rf"search (?P<s>{site}) (?:for|about) (?P<q>.{{1,100}})",
+        # "open youtube and search about eminem", said as one request
+        (
+            rf"(?:open|go to)(?: the)? (?P<s>{site})(?: website| site| page)?,? and "
+            r"(?:then )?(?:search|look up|find|play)(?: for| about)? (?P<q>.{1,100})"
+        ),
         r"play (?P<q>.{1,100}?) on (?P<s>youtube)",
     ):
         found = re.fullmatch(pattern, text)
@@ -189,6 +194,159 @@ def _site_request(text: str, names: Collection[str]) -> FastPath | None:
             return FastPath(
                 "open_site", {"site": found.group("s"), "search": found.group("q")}
             )
+    if "youtube" in names:
+        video = re.fullmatch(
+            r"play (?:me )?(?:a |an |some |the )?(?:youtube )?(?:video|videos|song|songs|music)"
+            r" (?:about|of|on|by|for) (?P<q>.{1,100})",
+            text,
+        )
+        if video:
+            return FastPath(
+                "open_site", {"site": "youtube", "search": video.group("q")}
+            )
+    return None
+
+
+# Words that point at the user's own things, not something to look up on the web.
+_LOCAL_WORDS = re.compile(
+    r"\b(?:my|mine|file|files|folder|folders|code|repo|project|notes|this|that|it|them)\b"
+)
+
+
+def _web_search(text: str, names: Collection[str]) -> FastPath | None:
+    """ "google eminem", "look up the eiffel tower", "search for cheap flights",
+    "what's the weather in delhi". Never for anything about the user's own files."""
+    if "google" not in names:
+        return None
+    found = (
+        re.fullmatch(r"google (?P<q>.{2,100})", text)
+        or re.fullmatch(
+            r"(?:search|look up|look)(?: on)?(?: the)? (?:web|internet|online)"
+            r"(?: for| about)? (?P<q>.{2,100})",
+            text,
+        )
+        or re.fullmatch(r"(?:look up|search for|search about) (?P<q>.{2,100})", text)
+    )
+    weather = re.fullmatch(
+        r"(?:what(?:'s| is) the |how(?:'s| is) the )?weather(?: like)?"
+        r"(?: today| tomorrow| now)? (?P<q>(?:in|at|for) .{2,60})",
+        text,
+    )
+    if weather:
+        return FastPath(
+            "open_site", {"site": "google", "search": "weather " + weather.group("q")}
+        )
+    if not found:
+        return None
+    query = found.group("q")
+    if _LOCAL_WORDS.search(query) or query in names:
+        return None
+    return FastPath("open_site", {"site": "google", "search": query})
+
+
+# The folders everyone has, by the names people say.
+_FOLDERS = {
+    "downloads": "Downloads",
+    "download": "Downloads",
+    "documents": "Documents",
+    "document": "Documents",
+    "desktop": "Desktop",
+    "pictures": "Pictures",
+    "photos": "Pictures",
+    "music": "Music",
+    "videos": "Videos",
+    "home": "",
+}
+
+
+def _folder_request(text: str) -> FastPath | None:
+    """ "what's in my downloads folder", "show me my documents"."""
+    found = re.fullmatch(
+        r"(?:what(?:'s| is) in|what files are in|show(?: me)?(?: what(?:'s| is) in)?"
+        r"|list(?: the files in)?) (?:my |the )?(?P<f>[a-z]+)(?: folder| directory)?",
+        text,
+    )
+    if found and found.group("f") in _FOLDERS:
+        sub = _FOLDERS[found.group("f")]
+        return FastPath("list_dir", {"path": f"~/{sub}" if sub else "~"})
+    return None
+
+
+# Words that mean "the thing we just talked about": left to the model, which has the
+# conversation.
+_REFERS_BACK = re.compile(r"\b(?:you|it|that|this|just|made|created|last)\b")
+
+
+def _find_request(text: str) -> FastPath | None:
+    """ "find my resume", "where is my passport scan", "locate the budget spreadsheet"."""
+    found = re.fullmatch(
+        r"(?:find|locate|where is|where's|where are) (?:my |the |a )?"
+        r"(?P<q>[a-z0-9][a-z0-9 _.\-]{1,60}?)"
+        r"(?: file| files| document| pdf)?(?: on (?:my|this) (?:laptop|computer|pc))?",
+        text,
+    )
+    if found is None or _REFERS_BACK.search(found.group("q")):
+        return None
+    return FastPath("find_file", {"name": found.group("q")})
+
+
+PROJECT_ROOTS = ("Projects", "projects", "code", "src", "dev", "work", "Documents", "")
+
+
+def _squash(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def find_project(name: str, home: Any = None, depth: int = 3) -> Any:
+    """A folder under the usual places whose name is `name`, ignoring spaces and dashes."""
+    from pathlib import Path
+
+    base = Path(home) if home is not None else Path.home()
+    target = _squash(name)
+    if not target:
+        return None
+    for top in PROJECT_ROOTS:
+        root = base / top if top else base
+        if not root.is_dir():
+            continue
+        level = [root]
+        for _ in range(depth):
+            nxt = []
+            for folder in level:
+                try:
+                    children = [
+                        c
+                        for c in folder.iterdir()
+                        if c.is_dir() and not c.name.startswith(".")
+                    ]
+                except OSError:
+                    continue
+                for child in children:
+                    if _squash(child.name) == target:
+                        return child
+                nxt.extend(children)
+            level = nxt[:2000]
+    return None
+
+
+def _project_readme(text: str, home: Any = None) -> FastPath | None:
+    """ "summarise the readme in my dumbledore project", "summarize my dumbledore project"."""
+    found = re.fullmatch(
+        r"(?:summari[sz]e|explain|tell me about)(?: the)? (?:readme|read me)(?: file)?"
+        r" (?:in|of|for|from) (?:my |the )?(?P<p>[a-z0-9][a-z0-9 _.\-]{1,40}?)"
+        r"(?: project| repo| repository| folder)?"
+        r"|(?:summari[sz]e|explain|tell me about) (?:my |the )?(?P<p2>[a-z0-9][a-z0-9 _.\-]{1,40}?)"
+        r" (?:project|repo|repository)",
+        text,
+    )
+    if found is None:
+        return None
+    folder = find_project(found.group("p") or found.group("p2"), home)
+    if folder is None:
+        return None
+    for name in ("README.md", "README.rst", "README.txt", "README", "readme.md"):
+        if (folder / name).is_file():
+            return FastPath("summarize", {"path": str(folder / name)})
     return None
 
 
@@ -232,7 +390,13 @@ def match_fast_path(
                 return found
     if re.match(r"remind me\b", text):
         return _reminder(request)
-    return None
+    site_names = set(DEFAULT_SITES) if sites is None else set(sites)
+    return (
+        _folder_request(text)
+        or _project_readme(text)
+        or _find_request(text)
+        or _web_search(text, site_names)
+    )
 
 
 _FRAME = re.compile(
