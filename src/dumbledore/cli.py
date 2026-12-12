@@ -1398,6 +1398,84 @@ def voice_status() -> None:
     console.print("\n".join(lines), markup=False, soft_wrap=True)
 
 
+HEARING_SENTENCES = (
+    "Open the Brave browser.",
+    "Make a text file called notes.",
+    "Open YouTube and search for Eminem.",
+    "What is on my screen right now?",
+    "Search Google for the weather in Delhi.",
+    "Where is the file you just made?",
+)
+
+
+@voice_app.command("test-hearing")
+def voice_test_hearing(
+    device: Annotated[
+        str | None,
+        typer.Option(
+            "--device", help="Microphone to test (part of a name from `voice devices`)."
+        ),
+    ] = None,
+) -> None:
+    """Read six sentences aloud and see how many words are heard right. Nothing is saved."""
+    from dumbledore.voice.endpoint import Outcome, record_utterance
+    from dumbledore.voice.stt import word_errors
+
+    console = Console()
+    settings = load_settings()
+    mic = device or settings.mic_device
+    setups = {
+        "as set up": WhisperTranscriber(
+            settings.whisper_model, prompt=speech_prompt(settings)
+        ),
+        "without the word list": WhisperTranscriber(settings.whisper_model),
+        "name listener's model": WhisperTranscriber(
+            settings.name_wake_model, prompt=settings.wake_name
+        ),
+    }
+    wrong = dict.fromkeys(setups, 0)
+    total = 0
+    console.print(
+        f"Microphone: {mic or 'system default'}. Read each sentence when it appears; "
+        "the recording is only kept in memory and dropped straight after.",
+        markup=False,
+    )
+    try:
+        with MicSource(mic) as source:
+            frames = source.frames()
+            for sentence in HEARING_SENTENCES:
+                console.print(f"\nSay: {sentence}", markup=False)
+                audio, outcome = record_utterance(
+                    frames,
+                    silence_ms=settings.silence_ms,
+                    max_seconds=12.0,
+                    no_speech_seconds=10.0,
+                )
+                if outcome == Outcome.NO_SPEECH or not audio:
+                    console.print("  (heard nothing, skipped)", markup=False)
+                    continue
+                for label, transcriber in setups.items():
+                    heard = transcriber.transcribe(audio)
+                    errors, count = word_errors(sentence, heard)
+                    wrong[label] += errors
+                    console.print(
+                        f"  {label}: {heard!r} ({errors} of {count} words wrong)",
+                        markup=False,
+                    )
+                total += word_errors(sentence, "")[1]
+                del audio
+    except AudioError as exc:
+        console.print(str(exc), markup=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    if not total:
+        return
+    console.print("\nWords heard wrong:", markup=False)
+    for label, errors in wrong.items():
+        console.print(
+            f"  {label}: {errors} of {total} ({errors / total:.0%})", markup=False
+        )
+
+
 @voice_app.command("devices")
 def voice_devices() -> None:
     """List microphones."""
@@ -1637,6 +1715,12 @@ def _prime_voice_prompt(
             _run(go())
 
     threading.Thread(target=work, daemon=True).start()
+
+
+def speech_prompt(settings: Settings) -> str | None:
+    """The words speech to text should expect, as a short hint."""
+    words = [word.strip() for word in settings.speech_words if word.strip()]
+    return ", ".join(words) + "." if words else None
 
 
 def missing_models(settings: Settings, installed: list[str]) -> list[str]:
@@ -1966,7 +2050,7 @@ def _calibrate_name(settings: Settings, console: Console) -> None:
     transcriber = WhisperTranscriber(
         settings.name_wake_model, prompt=settings.wake_name
     )
-    with MicSource() as mic:
+    with MicSource(settings.mic_device) as mic:
         found = namewake.calibrate(
             mic.frames(),
             transcriber,
@@ -2063,7 +2147,7 @@ def voice_enroll(
         embedder = spk.SherpaEmbedder(model)
         embedder.load()
         input("Press Enter when you are ready to start... ")
-        with MicSource() as mic:
+        with MicSource(settings.mic_device) as mic:
             print_, scores = spk.enroll(
                 mic.frames(), embedder, say=lambda t: console.print(t, markup=False)
             )
@@ -2204,7 +2288,9 @@ def voice_listen(
     if show_heard and hasattr(detector, "on_heard"):
         detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
     gate = _voice_gate(settings, console)
-    transcriber = WhisperTranscriber(settings.whisper_model)
+    transcriber = WhisperTranscriber(
+        settings.whisper_model, prompt=speech_prompt(settings)
+    )
     _preload_models(transcriber, getattr(detector, "transcriber", None))
     if settings.backend == "ollama":
         _check_models(settings, console)
@@ -2215,7 +2301,7 @@ def voice_listen(
         markup=False,
     )
     try:
-        with MicSource() as mic:
+        with MicSource(settings.mic_device) as mic:
             session = VoiceSession(
                 frames=mic.frames(),
                 detector=detector,
@@ -2772,7 +2858,7 @@ def voice_test_wake(
         markup=False,
     )
     try:
-        with MicSource() as mic:
+        with MicSource(settings.mic_device) as mic:
             for count, frame in enumerate(mic.frames()):
                 if is_muted(settings.data_dir):
                     continue

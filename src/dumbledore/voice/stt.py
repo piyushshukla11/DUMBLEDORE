@@ -107,3 +107,21 @@ def download_whisper_model(name: str) -> str:
         return str(download_model(name))
     except Exception as exc:
         raise AudioError(f"Could not download {name!r}: {exc}") from exc
+
+
+def _plain_words(text: str) -> list[str]:
+    return re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
+
+
+def word_errors(reference: str, heard: str) -> tuple[int, int]:
+    """(words wrong, words said): substitutions, missing and extra words."""
+    said, got = _plain_words(reference), _plain_words(heard)
+    row = list(range(len(got) + 1))
+    for i, word in enumerate(said, 1):
+        prev, row[0] = row[0], i
+        for j, other in enumerate(got, 1):
+            prev, row[j] = (
+                row[j],
+                min(row[j] + 1, row[j - 1] + 1, prev + (word != other)),
+            )
+    return row[-1], len(said)

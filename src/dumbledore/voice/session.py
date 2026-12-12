@@ -510,7 +510,7 @@ class VoiceSession:
         if carry:
             self._status("thinking")
             phrase = bytes(getattr(self._detector, "phrase_audio", b"") or b"")
-            return self._respond(carry, phrase)
+            return self._respond(self._hear_again(carry, phrase), phrase)
 
         self._status("follow-up" if follow_up else "listening")
         audio, outcome = record_utterance(
@@ -532,6 +532,18 @@ class VoiceSession:
             self._status("could not make out any words")
             return Turn("", "", False)
         return self._respond(text, audio)  # the recording is never kept
+
+    def _hear_again(self, carry: str, phrase: bytes) -> str:
+        """The request said in one breath with the name, from the main speech model.
+
+        The name listener uses a small, fast model so it can run on every phrase; the
+        words after the name deserve the better one. Falls back to the first reading
+        when the name is not found again."""
+        find = getattr(self._detector, "request_in", None)
+        if not phrase or find is None:
+            return carry
+        better = find(self._transcriber.transcribe(phrase))
+        return better if better else carry
 
     def _deny(self) -> Turn:
         """Someone other than the enrolled voice asked for something."""
