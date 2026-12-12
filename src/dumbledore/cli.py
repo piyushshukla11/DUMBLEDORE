@@ -194,6 +194,14 @@ def _make_brain_client(settings: Settings) -> LLMClient:
     return client
 
 
+def _make_router_client(settings: Settings) -> LLMClient:
+    """The model that picks the one tool for a spoken task: router_model, else the brain."""
+    client = _make_brain_client(settings)
+    if settings.router_model and hasattr(client, "model"):
+        client.model = settings.router_model
+    return client
+
+
 def _make_voice_client(settings: Settings) -> LLMClient:
     client = _make_client(settings)
     if hasattr(client, "max_tokens"):
@@ -1951,14 +1959,16 @@ def _voice_handler(
                 )
                 from dumbledore.tools.apps import installed_apps, spoken_names
 
-                picked = await brain.pick_tool(
-                    client,
-                    text,
-                    registry,
-                    earlier,
-                    apps=spoken_names(installed_apps()),
-                    sites=known_sites(settings.site_shortcuts),
-                )
+                async with _make_router_client(settings) as router:
+                    picked = await brain.pick_tool(
+                        router,
+                        text,
+                        registry,
+                        earlier,
+                        apps=spoken_names(installed_apps()),
+                        sites=known_sites(settings.site_shortcuts),
+                        short=settings.router_prompt == "short",
+                    )
                 if picked is None:
                     return None
                 if isinstance(picked, str):

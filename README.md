@@ -282,6 +282,27 @@ A small model that follows the tool-calling format more reliably is worth more t
 
 The data checking, the export and the reply masking are tested. A two-step trial on a 0.5B model on a CPU ran to a saved adapter (torch 2.15, transformers 5.26, peft 0.22); that shows the steps work, not that the model improves. A GPU run with 4-bit loading has not been tried by the author, and these libraries change quickly.
 
+### Training the task router on a laptop processor
+
+The voice router (see "Talking to it") gives a model one job for a spoken task: turn it into exactly one tool call. That job is narrow enough to teach a 0.5B model on an ordinary laptop processor in about an hour:
+
+1. `python training/make_router_data.py --out data/router --count 1500` writes 1,500 requests in the way speech to text writes them ("um can you make a text file called notes please"), each with the one right tool call, for 15 tools, plus nonsense that should get a question back. The home folder changes from example to example, so the model learns to copy it from the prompt. The test requests in `training/router_cases.py` were written separately, with other words and names, and the script refuses to write data that contains one of them.
+2. `python training/finetune_lowmem.py --router --train data/router/train.jsonl --valid data/router/valid.jsonl --base Qwen/Qwen2.5-0.5B-Instruct --cpu --epochs 1 --accumulate 8 --max-length 512 --no-checkpointing --out tuned` trains a LoRA adapter. The tuned model is given a 150-token prompt (`router_prompt = "short"`) instead of the 1,250-token tool descriptions, which made training about 6 times faster (4 s instead of 41 s per example) and makes it quicker to read on a computer without a graphics chip.
+3. `python training/eval_router_direct.py tuned/merged --short` scores it on the 48 held-out requests with plain transformers; `python training/eval_router.py <ollama model>` scores a model in Ollama through the real router code.
+4. `python training/export_ollama.py --adapter tuned --llama-cpp <llama.cpp checkout>` merges, converts to GGUF and adds it to Ollama; then set `router_model` to it and `router_prompt = "short"`. Questions stay with `brain_model`, so a model trained only on tool calls never has to answer them.
+
+Measured on the development laptop (Intel Core Ultra 200V, 8 threads, 16 GB; torch 2.15 for the CPU, transformers 5.27, peft 0.22): one pass over 1,425 examples took 61 minutes. On the 48 held-out requests:
+
+| model | how | right |
+|---|---|---|
+| qwen2.5:3b in Ollama, full prompt, JSON schema enforced | the router as it runs | 28 of 48 |
+| qwen2.5:0.5b in Ollama, full prompt, schema enforced | | 21 of 48 |
+| qwen2.5:0.5b in Ollama, short prompt, schema enforced | | 15 of 48 |
+| Qwen2.5-0.5B-Instruct, untrained, transformers, no schema | | 1 to 3 of 48 |
+| **the same model after one hour of training**, short prompt, no schema | | **45 of 48** |
+
+The tuned model never acted on nonsense (3 of 3 asked). Its three misses: it searched for "photo" instead of "beach", cut a note short, and took Telegram for a website. Read these numbers with care: there are only 48 requests, so about plus or minus 7 is noise; they were written by the same person as the training templates, if with other words; and the tuned model was scored without Ollama, where the schema can only help it. Whether it holds up in Ollama, by voice, and on real requests is still to be measured.
+
 ## MCP servers
 
 An MCP server is a program that runs with your user's permissions, so connecting one is a trust decision, the same as enabling a plugin. What Dumbledore does about it:
@@ -475,6 +496,8 @@ Settings load from `~/.config/dumbledore/config.toml` and can be overridden with
 | `voice_allow_actions` | `DUMBLEDORE_VOICE_ALLOW_ACTIONS` | `false` (shell commands and desktop tools by voice; each is asked aloud, twice for anything that may not be undoable) |
 | `voice_router` | `DUMBLEDORE_VOICE_ROUTER` | `true` (questions to a model with no tools, tasks as one tool call, the rest to the full agent) |
 | `brain_model` | `DUMBLEDORE_BRAIN_MODEL` | unset: `model` (for example `qwen2.5:0.5b` on a computer without a graphics chip) |
+| `router_model` | `DUMBLEDORE_ROUTER_MODEL` | unset: `brain_model` (a model trained on the router's job; see "Training the task router") |
+| `router_prompt` | `DUMBLEDORE_ROUTER_PROMPT` | `full` (`short` for a model trained on the 150-token prompt) |
 | `mic_device` | `DUMBLEDORE_MIC_DEVICE` | unset (system default; part of a name from `dumbledore voice devices`) |
 | `speech_words` | config file only | Dumbledore, Brave, Chromium, YouTube, Spotify, Google (a hint for speech to text) |
 | `piper_model` | `DUMBLEDORE_PIPER_MODEL` | unset |
