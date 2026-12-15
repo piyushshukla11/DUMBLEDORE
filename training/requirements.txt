@@ -1,6 +1,6 @@
 # Only needed for a real training run (see training/finetune.py). Check for newer versions.
 torch
-transformers>=5.26.0
+transformers>=5.27.1
 peft>=0.22.0
 bitsandbytes
 accelerate
