@@ -303,6 +303,16 @@ Measured on the development laptop (Intel Core Ultra 200V, 8 threads, 16 GB; tor
 
 The tuned model never acted on nonsense (3 of 3 asked). Its three misses: it searched for "photo" instead of "beach", cut a note short, and took Telegram for a website. Read these numbers with care: there are only 48 requests, so about plus or minus 7 is noise; they were written by the same person as the training templates, if with other words; and the tuned model was scored without Ollama, where the schema can only help it. Whether it holds up in Ollama, by voice, and on real requests is still to be measured.
 
+**Measured in Ollama (23 December 2026)**, through the real router code (`training/eval_router.py`), on the Intel Arc graphics with Vulkan:
+
+| model | 48 held-out requests | 12 real spoken requests | median time | acted on nonsense |
+|---|---|---|---|---|
+| qwen2.5:3b, full prompt (what runs when `router_model` is unset) | 27 | 7 | 1.03 s | 0 |
+| `dumbledore-brain` (the hour of training above), short prompt | 45 | 9 | 0.28 s | 1 ("search it" opened an empty search) |
+| `dumbledore-brain-v2`, short prompt | **47** | **11** | 0.30 s | 0 |
+
+Version 2 adds the earlier turns of a spoken conversation to some training examples ("open it" after "find my notes"), so follow-ups pick the right tool, and the router now asks "What should I call the file?" instead of inventing a name. Its training run stopped at step 138 of 143 when the laptop slept; the numbers are for the checkpoint saved at step 100, merged and converted the same way (`--outtype q8_0`). None of its 1,200 training requests repeats a test request word for word. The 12 real requests were known while the version 2 templates were written, so 11 of 12 is the kinder number; the 48 held-out requests are the fairer test. To use it: `router_model = "dumbledore-brain-v2"` and `router_prompt = "short"`.
+
 ## MCP servers
 
 An MCP server is a program that runs with your user's permissions, so connecting one is a trust decision, the same as enabling a plugin. What Dumbledore does about it:
