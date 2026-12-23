@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="216" viewBox="0 0 760 216" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Intel graphics run the 3B model about 4 times faster">
+<title>Intel graphics run the 3B model about 4 times faster</title>
+<rect width="760" height="216" rx="8" fill="#191919"/>
+<text x="24" y="32" font-size="17" font-weight="600" fill="#efefef">Intel graphics run the 3B model about 4 times faster</text>
+<text x="24" y="52" font-size="12.5" fill="#9c9c9c">qwen2.5:3b in Ollama on a Core Ultra 7 256V, processor only vs OLLAMA_VULKAN=1 (one run each)</text>
+<text x="24" y="130.5" font-size="13" fill="#efefef">Processor</text>
+<text x="24" y="170.5" font-size="13" fill="#efefef">Intel graphics</text>
+<text x="234.0" y="80" font-size="14" font-weight="600" fill="#efefef">Writing speed</text>
+<text x="234.0" y="98" font-size="12" fill="#9c9c9c">tokens per second, higher is better</text>
+<line x1="234.5" y1="108" x2="234.5" y2="184" stroke="#383838" stroke-width="1"/>
+<path d="M235.0,115.0h38.27619047619047a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-38.27619047619047z" fill="#338ced"/>
+<text x="283.2761904761905" y="130.5" font-size="13" fill="#efefef">9.2</text>
+<path d="M235.0,155.0h169.2404761904762a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-169.2404761904762z" fill="#338ced"/>
+<text x="414.2404761904762" y="170.5" font-size="13" fill="#efefef">37.7</text>
+<text x="511.0" y="80" font-size="14" font-weight="600" fill="#efefef">First request (full instructions)</text>
+<text x="511.0" y="98" font-size="12" fill="#9c9c9c">seconds, lower is better</text>
+<line x1="511.5" y1="108" x2="511.5" y2="184" stroke="#383838" stroke-width="1"/>
+<path d="M512.0,115.0h167.55555555555554a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-167.55555555555554z" fill="#338ced"/>
+<text x="689.5555555555555" y="130.5" font-size="13" fill="#efefef">120 s</text>
+<path d="M512.0,155.0h18.874074074074073a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-18.874074074074073z" fill="#338ced"/>
+<text x="540.8740740740741" y="170.5" font-size="13" fill="#efefef">16 s</text>
+<text x="24" y="202" font-size="11.5" fill="#9c9c9c">Source: measurements in this README ("Faster models on an Intel graphics chip").</text>
+</svg>
