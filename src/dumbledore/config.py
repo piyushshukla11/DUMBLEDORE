@@ -49,6 +49,13 @@ class Settings(BaseModel):
     # (unset: `model`); a small one such as qwen2.5:0.5b suits a laptop with no GPU.
     voice_router: bool = True
     brain_model: str | None = None
+    # The model that turns a spoken task into one tool call, when it should not be the
+    # brain: a model trained only on that job (training/make_router_data.py) picks tools
+    # well but may answer questions worse, so questions stay with brain_model.
+    router_model: str | None = None
+    # "short" for a router model trained on the job: a 150-token prompt instead of the
+    # full tool descriptions.
+    router_prompt: Literal["full", "short"] = "full"
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -147,7 +154,12 @@ class Settings(BaseModel):
         return value.rstrip("/") if value else None
 
     @field_validator(
-        "fast_model", "chat_model", "brain_model", "name_wake_model", mode="before"
+        "fast_model",
+        "chat_model",
+        "brain_model",
+        "router_model",
+        "name_wake_model",
+        mode="before",
     )
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
@@ -251,6 +263,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
         "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
         "DUMBLEDORE_MIC_DEVICE": "mic_device",
+        "DUMBLEDORE_ROUTER_MODEL": "router_model",
+        "DUMBLEDORE_ROUTER_PROMPT": "router_prompt",
         "DUMBLEDORE_WAKE_MODE": "wake_mode",
         "DUMBLEDORE_WAKE_NAME": "wake_name",
         "DUMBLEDORE_NAME_WAKE_MODEL": "name_wake_model",
