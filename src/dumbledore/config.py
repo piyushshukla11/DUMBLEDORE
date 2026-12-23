@@ -88,7 +88,9 @@ class Settings(BaseModel):
     # "Dumbledore"; speech is turned into text on this machine to catch it.
     wake_mode: Literal["word", "name"] = "word"
     wake_name: str = Field(default="dumbledore", min_length=3, max_length=30)
-    name_wake_model: str = "tiny.en"
+    # The speech model that listens for the name. Unset, it is the same as whisper_model
+    # and one loaded model does both jobs, so the request is not transcribed twice.
+    name_wake_model: str | None = None
     # Show the purple orb while listening, thinking and speaking (needs quickshell).
     orb: bool = True
     # After the wake word, keep listening (and keep the orb on screen) until told to go
@@ -144,7 +146,9 @@ class Settings(BaseModel):
     def _strip_fast_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else None
 
-    @field_validator("fast_model", "chat_model", "brain_model", mode="before")
+    @field_validator(
+        "fast_model", "chat_model", "brain_model", "name_wake_model", mode="before"
+    )
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
         return value or None
@@ -153,6 +157,10 @@ class Settings(BaseModel):
     @classmethod
     def _expand_plugins(cls, value: str | Path | None) -> Path | None:
         return Path(value).expanduser() if value else None
+
+    @property
+    def name_listener_model(self) -> str:
+        return self.name_wake_model or self.whisper_model
 
     @property
     def models_dir(self) -> Path:
