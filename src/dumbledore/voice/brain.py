@@ -142,6 +142,29 @@ def task_system(registry: Any, home: Path | None = None) -> str:
     )
 
 
+def short_task_system(registry: Any, home: Path | None = None) -> str:
+    """The prompt for a model trained on this job (training/make_router_data.py).
+
+    About 150 tokens instead of about 1,250: a tuned model knows what the tools do, and
+    the reply schema still holds every argument to its type. Shorter prompts are
+    read faster, which matters most on a laptop without a graphics card."""
+    home = home or Path.home()
+    lines = []
+    for tool in registry.schemas():
+        if tool.get("name") not in TASK_TOOLS:
+            continue
+        params = tool.get("parameters", {})
+        need = set(params.get("required", []))
+        args = [a if a in need else a + "?" for a in params.get("properties", {})]
+        lines.append(f"{tool['name']}({', '.join(args)})")
+    return (
+        'Turn the spoken request into one tool call {"tool": ..., "args": {...}}, or '
+        '{"ask": "<question>"} if the words make no sense. '
+        f"Home is {home}; give full paths; new files go in {home}/Documents as .txt.\n"
+        + "\n".join(lines)
+    )
+
+
 async def pick_tool(
     client: Any,
     text: str,
@@ -150,9 +173,10 @@ async def pick_tool(
     home: Path | None = None,
     apps: Collection[str] = (),
     sites: Collection[str] = (),
+    short: bool = False,
 ) -> FastPath | str | None:
     """Exactly one valid tool call for a task, a question back when the words make no
-    sense, or None."""
+    sense, or None. `short` is for a model trained on this job (see short_task_system)."""
     allowed = registry.filtered(lambda tool: tool.name in TASK_TOOLS)
     if not allowed.list_tools():
         return None
@@ -166,7 +190,10 @@ async def pick_tool(
         }
     )
     messages = [
-        {"role": "system", "content": task_system(allowed, home)},
+        {
+            "role": "system",
+            "content": (short_task_system if short else task_system)(allowed, home),
+        },
         *_talk(history),
         {"role": "user", "content": text.strip()},
     ]

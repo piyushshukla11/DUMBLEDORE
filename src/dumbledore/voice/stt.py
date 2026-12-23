@@ -76,7 +76,7 @@ class WhisperTranscriber:
                 ) from exc
         return self._model
 
-    def transcribe(self, pcm: bytes) -> str:
+    def transcribe(self, pcm: bytes, *, vad: bool | None = None) -> str:
         if len(pcm) // 2 < _MIN_SAMPLES:
             return ""
         import numpy as np
@@ -86,11 +86,36 @@ class WhisperTranscriber:
         segments, _info = self._load().transcribe(
             audio,
             beam_size=1,
-            vad_filter=self._vad,
+            vad_filter=self._vad if vad is None else vad,
             condition_on_previous_text=False,
             initial_prompt=self._prompt,
         )
         return clean_transcript(" ".join(seg.text for seg in segments))
+
+
+class PhraseTranscriber:
+    """The main speech model, used for short phrases already cut out by loudness.
+
+    Sharing one loaded model between the name listener and the request means the
+    words said with the name are already the final reading: no second pass."""
+
+    def __init__(self, main: Any) -> None:
+        self.main = main
+        self.model_name = str(getattr(main, "model_name", ""))
+        import inspect
+
+        try:
+            self._vad_choice = "vad" in inspect.signature(main.transcribe).parameters
+        except (TypeError, ValueError):
+            self._vad_choice = False
+
+    def warm(self) -> None:
+        self.main.warm()
+
+    def transcribe(self, pcm: bytes) -> str:
+        if self._vad_choice:
+            return self.main.transcribe(pcm, vad=False)
+        return self.main.transcribe(pcm)
 
 
 def transcribe_file(transcriber: Transcriber, path: Path) -> str:

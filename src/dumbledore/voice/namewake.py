@@ -196,6 +196,9 @@ class NameDetector:
     phrase_audio: bytes = b""  # what was said with the name, for the voice check
     last_heard: str = ""
     on_heard: Callable[[str], None] | None = None
+    # True when the transcriber is the main speech model: what it heard after the name
+    # is already the request, with nothing to hear again.
+    final: bool = False
 
     def __post_init__(self) -> None:
         self._seg = PhraseSegmenter(silence_ms=self.silence_ms)

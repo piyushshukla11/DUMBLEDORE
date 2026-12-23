@@ -226,3 +226,79 @@ def test_the_orb_knows_every_state_the_session_can_publish() -> None:
     text = (resources.files("dumbledore.orb") / "orb.qml").read_text(encoding="utf-8")
     for word in set(orb.ORB_STATES.values()):
         assert f'"{word}"' in text, word
+
+
+def test_with_one_shared_model_the_request_is_not_heard_twice() -> None:
+    stt = FakeSTT("should not be used")
+    det = NameDetector(SayThis("dumbledore what time is it"), final=True)
+    frames = iter(
+        list(split_frames(noise(400) + tone(1200) + noise(1500)))
+        + list(split_frames(noise(9000)))
+    )
+    session, _ = make(frames, detector=det, transcriber=stt)
+    turn = session.run_once()
+    assert turn is not None and turn.heard == "what time is it"
+    assert stt.heard == []  # the name listener's reading was already the final one
+
+
+class Main:
+    model_name = "base.en"
+
+    def __init__(self) -> None:
+        self.calls: list[bool | None] = []
+        self.warmed = 0
+
+    def warm(self) -> None:
+        self.warmed += 1
+
+    def transcribe(self, pcm: bytes, *, vad: bool | None = None) -> str:
+        self.calls.append(vad)
+        return "dumbledore hi"
+
+
+def test_the_name_listener_shares_the_main_model() -> None:
+    from dumbledore import cli
+    from dumbledore.voice.stt import PhraseTranscriber
+
+    main = Main()
+    det = cli._make_detector(Settings(wake_mode="name"), main)
+    assert det.final and isinstance(det.transcriber, PhraseTranscriber)
+    assert det.transcriber.main is main
+    det.transcriber.transcribe(b"\0" * 32000)
+    assert main.calls == [False]  # phrases are already cut out: no second VAD pass
+    det.transcriber.warm()
+    assert main.warmed == 1
+
+
+def test_a_different_name_model_still_hears_again() -> None:
+    from dumbledore import cli
+    from dumbledore.voice.stt import WhisperTranscriber
+
+    settings = Settings(wake_mode="name", name_wake_model="tiny.en")
+    det = cli._make_detector(settings, Main())
+    assert not det.final and isinstance(det.transcriber, WhisperTranscriber)
+    assert det.transcriber.model_name == "tiny.en"
+    assert Settings(name_wake_model="").name_listener_model == "base.en"
+
+
+def test_phrase_transcriber_works_with_a_plain_transcriber() -> None:
+    from dumbledore.voice.stt import PhraseTranscriber
+
+    plain = SayThis("hello")
+    assert PhraseTranscriber(plain).transcribe(b"x") == "hello"
+
+
+def test_the_state_file_exists_before_the_orb_starts(tmp_path: Path) -> None:
+    target = tmp_path / "run" / "orb.state"
+    orb.ensure_state_file(target)
+    assert target.read_text() == "idle\n"
+    orb.publish("thinking", target)
+    orb.ensure_state_file(target)  # an existing state is left alone
+    assert target.read_text() == "thinking\n"
+
+
+def test_the_orb_retries_a_missing_state_file() -> None:
+    from importlib import resources
+
+    qml = (resources.files("dumbledore.orb") / "orb.qml").read_text()
+    assert "running: stateFile.missing" in qml and "stateFile.reload()" in qml

@@ -28,12 +28,46 @@ DEFAULT_BASE = "Qwen/Qwen2.5-1.5B-Instruct"
 MIN_EXAMPLES_FOR_A_REAL_RUN = 200
 
 
-def check(train: Path, valid: Path | None) -> dict:
-    examples = read_jsonl(train)
-    info = stats(examples)
-    info["validation_examples"] = (
-        len(read_jsonl(valid)) if valid and valid.exists() else 0
-    )
+def read_router_jsonl(path: Path) -> list[dict]:
+    """Examples for the spoken-task router (training/make_router_data.py): a system
+    prompt, one request, and one reply that is a tool call or a question back."""
+    examples = []
+    for number, line in enumerate(
+        Path(path).read_text(encoding="utf-8").splitlines(), 1
+    ):
+        if not line.strip():
+            continue
+        try:
+            messages = json.loads(line)["messages"]
+            roles = [m["role"] for m in messages]
+            reply = json.loads(messages[-1]["content"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"line {number} is not a router example") from exc
+        if roles != ["system", "user", "assistant"]:
+            raise ValueError(f"line {number}: must be system, user, assistant")
+        is_call = isinstance(reply.get("tool"), str) and isinstance(
+            reply.get("args"), dict
+        )
+        if not (is_call or isinstance(reply.get("ask"), str)):
+            raise ValueError(f"line {number}: the reply is neither a tool call nor ask")
+        examples.append({"messages": messages})
+    return examples
+
+
+def router_stats(examples: list[dict]) -> dict:
+    tools: dict[str, int] = {}
+    for e in examples:
+        reply = json.loads(e["messages"][-1]["content"])
+        name = reply.get("tool", "ask")
+        tools[name] = tools.get(name, 0) + 1
+    return {"examples": len(examples), "tool_calls": tools, "answered_without_tools": 0}
+
+
+def check(train: Path, valid: Path | None, router: bool = False) -> dict:
+    read = read_router_jsonl if router else read_jsonl
+    examples = read(train)
+    info = router_stats(examples) if router else stats(examples)
+    info["validation_examples"] = len(read(valid)) if valid and valid.exists() else 0
     return info
 
 
@@ -90,7 +124,7 @@ def train(
 
     def prepare(path: Path) -> list[dict[str, list[int]]]:
         rows, too_long = [], 0
-        for example in read_jsonl(path):
+        for example in (read_router_jsonl if args.router else read_jsonl)(path):
             ids, labels = encode_for_training(example["messages"], render, tokenize)
             # Cutting an example would cut off the answer, so long ones are left out.
             if len(ids) > args.max_length:
@@ -167,7 +201,7 @@ def train(
             per_device_train_batch_size=1,
             per_device_eval_batch_size=1,
             gradient_accumulation_steps=args.accumulate,
-            gradient_checkpointing=True,
+            gradient_checkpointing=not args.no_checkpointing,
             learning_rate=args.learning_rate,
             logging_steps=1 if args.max_steps > 0 else 5,
             fp16=gpu,
@@ -206,11 +240,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cpu", action="store_true", help="Allow a run without a GPU.")
     parser.add_argument("--max-length", type=int, default=4096)
+    parser.add_argument(
+        "--no-checkpointing",
+        action="store_true",
+        help="Keep activations instead of recomputing them: faster, more memory.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Only check the data.")
+    parser.add_argument(
+        "--router",
+        action="store_true",
+        help="The data is one request and one tool call each (make_router_data.py).",
+    )
     args = parser.parse_args(argv)
 
     try:
-        info = check(args.train, args.valid)
+        info = check(args.train, args.valid, args.router)
     except (OSError, ValueError) as exc:
         print(f"The data is not usable: {exc}", file=sys.stderr)
         return 1

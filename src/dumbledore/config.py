@@ -49,6 +49,13 @@ class Settings(BaseModel):
     # (unset: `model`); a small one such as qwen2.5:0.5b suits a laptop with no GPU.
     voice_router: bool = True
     brain_model: str | None = None
+    # The model that turns a spoken task into one tool call, when it should not be the
+    # brain: a model trained only on that job (training/make_router_data.py) picks tools
+    # well but may answer questions worse, so questions stay with brain_model.
+    router_model: str | None = None
+    # "short" for a router model trained on the job: a 150-token prompt instead of the
+    # full tool descriptions.
+    router_prompt: Literal["full", "short"] = "full"
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -88,7 +95,9 @@ class Settings(BaseModel):
     # "Dumbledore"; speech is turned into text on this machine to catch it.
     wake_mode: Literal["word", "name"] = "word"
     wake_name: str = Field(default="dumbledore", min_length=3, max_length=30)
-    name_wake_model: str = "tiny.en"
+    # The speech model that listens for the name. Unset, it is the same as whisper_model
+    # and one loaded model does both jobs, so the request is not transcribed twice.
+    name_wake_model: str | None = None
     # Show the purple orb while listening, thinking and speaking (needs quickshell).
     orb: bool = True
     # After the wake word, keep listening (and keep the orb on screen) until told to go
@@ -144,7 +153,14 @@ class Settings(BaseModel):
     def _strip_fast_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else None
 
-    @field_validator("fast_model", "chat_model", "brain_model", mode="before")
+    @field_validator(
+        "fast_model",
+        "chat_model",
+        "brain_model",
+        "router_model",
+        "name_wake_model",
+        mode="before",
+    )
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
         return value or None
@@ -153,6 +169,10 @@ class Settings(BaseModel):
     @classmethod
     def _expand_plugins(cls, value: str | Path | None) -> Path | None:
         return Path(value).expanduser() if value else None
+
+    @property
+    def name_listener_model(self) -> str:
+        return self.name_wake_model or self.whisper_model
 
     @property
     def models_dir(self) -> Path:
@@ -243,6 +263,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
         "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
         "DUMBLEDORE_MIC_DEVICE": "mic_device",
+        "DUMBLEDORE_ROUTER_MODEL": "router_model",
+        "DUMBLEDORE_ROUTER_PROMPT": "router_prompt",
         "DUMBLEDORE_WAKE_MODE": "wake_mode",
         "DUMBLEDORE_WAKE_NAME": "wake_name",
         "DUMBLEDORE_NAME_WAKE_MODEL": "name_wake_model",

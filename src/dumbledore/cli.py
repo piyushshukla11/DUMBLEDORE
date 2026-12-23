@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -190,6 +191,14 @@ def _make_brain_client(settings: Settings) -> LLMClient:
     client = _make_voice_client(settings)
     if settings.brain_model and hasattr(client, "model"):
         client.model = settings.brain_model
+    return client
+
+
+def _make_router_client(settings: Settings) -> LLMClient:
+    """The model that picks the one tool for a spoken task: router_model, else the brain."""
+    client = _make_brain_client(settings)
+    if settings.router_model and hasattr(client, "model"):
+        client.model = settings.router_model
     return client
 
 
@@ -470,12 +479,32 @@ async def _ask_with_client(
         if isinstance(client, FastPathLLM)
         else fitted(client, settings.context_window)
     )
+    show_on_orb = voice and settings.orb
+
+    def started(tool: str, _args: dict[str, Any]) -> None:
+        from dumbledore.voice import orb as orb_state
+
+        state = orb_state.tool_state(tool)
+        orb_state.publish(state)
+        if state in orb_state.CAPTURE_STATES:
+            # The orb hides itself for these; give it a frame to do so before the
+            # screenshot, or it is in the picture being described.
+            time.sleep(orb_state.HIDE_SECONDS)
+
+    def finished(event: Any) -> None:
+        _print_tool_event(console, event)
+        if show_on_orb and event.approved:
+            from dumbledore.voice import orb as orb_state
+
+            orb_state.publish("thinking")  # back into the ball once the tool is done
+
     return await run_agent(
         question,
         llm=model,
         registry=registry,
         approve=approve,
-        on_event=lambda event: _print_tool_event(console, event),
+        on_event=finished,
+        on_start=started if show_on_orb else None,
         on_plan=lambda plan: _print_plan(console, plan),
         on_token=on_token or (_token_printer(console) if stream else None),
         can_escalate=can_escalate,
@@ -1438,9 +1467,7 @@ def voice_test_hearing(
             settings.whisper_model, prompt=speech_prompt(settings)
         ),
         "without the word list": WhisperTranscriber(settings.whisper_model),
-        "name listener's model": WhisperTranscriber(
-            settings.name_wake_model, prompt=settings.wake_name
-        ),
+        "name listener's model": _name_listener(settings),
     }
     wrong = dict.fromkeys(setups, 0)
     total = 0
@@ -1593,15 +1620,31 @@ def voice_unmute() -> None:
     Console().print("Microphone unmuted.")
 
 
-def _make_detector(settings: Settings) -> Any:
+def _name_listener(settings: Settings, main: Any = None) -> Any:
+    """The speech model that listens for the name: the main one when they match."""
+    from dumbledore.voice.stt import PhraseTranscriber
+
+    if settings.name_listener_model == settings.whisper_model:
+        if main is None:
+            main = WhisperTranscriber(
+                settings.whisper_model, prompt=speech_prompt(settings)
+            )
+        return PhraseTranscriber(main)
+    # The name is given to the speech model as a hint, so it is spelled right.
+    return WhisperTranscriber(
+        settings.name_listener_model, prompt=settings.wake_name, vad=False
+    )
+
+
+def _make_detector(settings: Settings, main: Any = None) -> Any:
     if settings.wake_mode == "name":
         from dumbledore.voice.namewake import NameDetector, load_aliases
+        from dumbledore.voice.stt import PhraseTranscriber
 
-        # The name is also given to the speech model as a hint, so it is spelled right.
+        listener = _name_listener(settings, main)
         return NameDetector(
-            WhisperTranscriber(
-                settings.name_wake_model, prompt=settings.wake_name, vad=False
-            ),
+            listener,
+            final=isinstance(listener, PhraseTranscriber),
             name=settings.wake_name,
             # Spellings this owner's voice produced when they ran `voice calibrate-name`.
             aliases=load_aliases(settings.data_dir),
@@ -1916,14 +1959,16 @@ def _voice_handler(
                 )
                 from dumbledore.tools.apps import installed_apps, spoken_names
 
-                picked = await brain.pick_tool(
-                    client,
-                    text,
-                    registry,
-                    earlier,
-                    apps=spoken_names(installed_apps()),
-                    sites=known_sites(settings.site_shortcuts),
-                )
+                async with _make_router_client(settings) as router:
+                    picked = await brain.pick_tool(
+                        router,
+                        text,
+                        registry,
+                        earlier,
+                        apps=spoken_names(installed_apps()),
+                        sites=known_sites(settings.site_shortcuts),
+                        short=settings.router_prompt == "short",
+                    )
                 if picked is None:
                     return None
                 if isinstance(picked, str):
@@ -2216,9 +2261,7 @@ def _calibrate_name(settings: Settings, console: Console) -> None:
         markup=False,
         soft_wrap=True,
     )
-    transcriber = WhisperTranscriber(
-        settings.name_wake_model, prompt=settings.wake_name
-    )
+    transcriber = _name_listener(settings)
     with MicSource(settings.mic_device) as mic:
         found = namewake.calibrate(
             mic.frames(),
@@ -2418,6 +2461,7 @@ def voice_listen(
         ),
         "listening": "MIC LIVE: listening to you now",
         "follow-up": 'MIC LIVE: still listening. Say "thank you" or "go away" when done.',
+        "asking": "MIC LIVE: waiting for your yes or no",
         "denied": "Access denied: that was not the enrolled voice.",
         "thinking": "Thinking...",
         "speaking": "Speaking...",
@@ -2453,13 +2497,15 @@ def voice_listen(
 
             earcons.play("wake", settings.data_dir / "sounds")
 
-    detector = _EnterDetector() if push_to_talk else _make_detector(settings)
-    if show_heard and hasattr(detector, "on_heard"):
-        detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
-    gate = _voice_gate(settings, console)
     transcriber = WhisperTranscriber(
         settings.whisper_model, prompt=speech_prompt(settings)
     )
+    detector = (
+        _EnterDetector() if push_to_talk else _make_detector(settings, transcriber)
+    )
+    if show_heard and hasattr(detector, "on_heard"):
+        detector.on_heard = lambda text: console.print(f"(heard: {text})", markup=False)
+    gate = _voice_gate(settings, console)
     _preload_models(transcriber, getattr(detector, "transcriber", None))
     if settings.backend == "ollama":
         _check_models(settings, console)
@@ -2561,6 +2607,11 @@ def orb() -> None:
             markup=False,
         )
         raise typer.Exit(code=1)
+    from dumbledore.voice import orb as orb_state
+
+    # The orb watches its state file, and a file that is not there yet cannot be
+    # watched: started at login before voice, it stayed hidden until restarted.
+    orb_state.ensure_state_file()
     qml = resources.files("dumbledore.orb") / "orb.qml"
     os.execv(quickshell, [quickshell, "-p", str(qml)])
 
