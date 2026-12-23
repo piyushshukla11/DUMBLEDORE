@@ -15,10 +15,14 @@ from dumbledore.tools.base import Risk, Tool, ToolRegistry
 from dumbledore.voice.audio import FRAME_SAMPLES, frame_ms
 from dumbledore.voice.chunker import SentenceChunker
 from dumbledore.voice.endpoint import Outcome, record_utterance
+from dumbledore.voice.speaker import MIN_SECONDS, seconds
 from dumbledore.voice.streaming import StreamingSpeech
 from dumbledore.voice.stt import Transcriber
 from dumbledore.voice.tts import Playback, Speaker
 from dumbledore.voice.wake import WakeDetector, wait_for_wake
+
+# A short follow-up is trusted this long after the conversation passed the voice check.
+TRUST_SHORT_SECONDS = 120.0
 
 MUTE_FILE = "voice.mute"
 FILLERS = ("One moment.", "On it.", "Let me check.")
@@ -284,6 +288,9 @@ class VoiceSession:
         self._handler = handler
         self._stream_handler = stream_handler
         self._verifier = verifier
+        self._verified_at: float | None = (
+            None  # when this conversation last passed the voice check
+        )
         self._denied_message = denied_message
         self._speaker = speaker
         self._silence_ms = silence_ms
@@ -505,6 +512,9 @@ class VoiceSession:
                 self._skip(AFTER_WAKE_SKIP_MS)
             self.active = True
 
+        if not follow_up:
+            self._verified_at = None  # a new conversation proves the voice again
+
         # With a spoken name, what came right after it is already the request.
         carry = "" if follow_up else str(getattr(self._detector, "carry", "") or "")
         if carry:
@@ -531,7 +541,7 @@ class VoiceSession:
         if not text:
             self._status("could not make out any words")
             return Turn("", "", False)
-        return self._respond(text, audio)  # the recording is never kept
+        return self._respond(text, audio, follow_up)  # the recording is never kept
 
     def _hear_again(self, carry: str, phrase: bytes) -> str:
         """The request said in one breath with the name, from the main speech model.
@@ -556,7 +566,18 @@ class VoiceSession:
         # Nothing the stranger said is kept or shown.
         return Turn("", self._denied_message, spoken, denied=True)
 
-    def _respond(self, text: str, audio: bytes = b"") -> Turn:
+    def _short_follow_up(self, audio: bytes, follow_up: bool) -> bool:
+        """A follow-up too short to judge (\"open it\"), soon after this conversation passed
+        the voice check, is let through: refusing it denied the owner over and over.
+        Spoken approvals do not use this: their yes is always checked."""
+        return (
+            follow_up
+            and self._verified_at is not None
+            and seconds(audio) < MIN_SECONDS
+            and time.monotonic() - self._verified_at <= TRUST_SHORT_SECONDS
+        )
+
+    def _respond(self, text: str, audio: bytes = b"", follow_up: bool = False) -> Turn:
         """Answer one request, given as text, and speak the reply."""
         if is_dismissal(text):
             self.active = False
@@ -565,8 +586,11 @@ class VoiceSession:
                 self._status("speaking")
                 spoken = self._speaker.speak(GOODBYE)
             return Turn(text, GOODBYE if spoken else "", spoken, dismissed=True)
-        if self._verifier is not None and not self._verifier(audio):
-            return self._deny()
+        if self._verifier is not None:
+            if self._verifier(audio):
+                self._verified_at = time.monotonic()
+            elif not self._short_follow_up(audio, follow_up):
+                return self._deny()
 
         if self._stream_handler is not None and hasattr(self._speaker, "start"):
             reply, spoken, interrupted = self._answer_while_speaking(text)
