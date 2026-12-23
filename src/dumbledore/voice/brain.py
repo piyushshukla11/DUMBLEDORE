@@ -212,6 +212,25 @@ async def pick_tool(
 
 
 GIT_TOOLS = frozenset({"git_status", "git_log", "git_diff"})
+# Names a model writes when it was not told one ("some_name.txt"): asking beats guessing.
+_PLACEHOLDER = re.compile(
+    r"^(?:some_?name|file_?name|name|untitled|new_?file|example|my_?file|file|"
+    r"<[^>]*>|\.\.\.)(?:\.\w+)?$",
+    re.IGNORECASE,
+)
+
+
+def _is_placeholder(path: str) -> bool:
+    return bool(_PLACEHOLDER.match(Path(path).name))
+
+
+# "/home/kim/Desktop(errands.txt)": a folder and a file name glued with brackets.
+_GLUED = re.compile(r"^(.*[^/(\s])\s*\(([^()/]+\.\w+)\)$")
+
+
+def _unglue(path: str) -> str:
+    found = _GLUED.match(path.strip())
+    return f"{found[1]}/{found[2].strip()}" if found else path
 
 
 def repair(
@@ -234,6 +253,11 @@ def repair(
             folder = find_project(Path(repo).name, home)
             if folder is not None:
                 args["repo"] = str(folder)
+    for key in ("path", "src", "dst"):
+        if isinstance(args.get(key), str):
+            args[key] = _unglue(args[key])
+    if step.tool == "write_file" and _is_placeholder(str(args.get("path", ""))):
+        return "What should I call the file?"
     if step.tool == "open_site":
         site = str(args.get("site", "")).strip().lower()
         if site not in sites and not site.startswith("https://"):

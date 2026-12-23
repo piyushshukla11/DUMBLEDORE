@@ -18,8 +18,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from eval_router import by_kind, passed
-from router_cases import CASES
+from eval_router import by_kind, earlier, passed
+from router_cases import CASES, REAL_CASES
 
 
 def main() -> None:  # pragma: no cover - needs the training packages
@@ -27,6 +27,9 @@ def main() -> None:  # pragma: no cover - needs the training packages
     parser.add_argument("model", help="a model folder or a Hugging Face name")
     parser.add_argument("--short", action="store_true", help="the short prompt")
     parser.add_argument("--misses", action="store_true", help="print each miss")
+    parser.add_argument(
+        "--real", action="store_true", help="the owner's real requests and follow-ups"
+    )
     a = parser.parse_args()
 
     import torch
@@ -57,9 +60,10 @@ def main() -> None:  # pragma: no cover - needs the training packages
     )
 
     rows = []
-    for case in CASES:
+    for case in REAL_CASES if a.real else CASES:
         messages = [
             {"role": "system", "content": system},
+            *({"role": m.role, "content": m.content} for m in earlier(case, home)),
             {"role": "user", "content": case.said},
         ]
         ids = tok.apply_chat_template(

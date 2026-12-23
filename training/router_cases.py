@@ -8,7 +8,19 @@ folder. A case with tool "ask" passes when the model asks instead of acting.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One earlier exchange, as the voice conversation memory passes it on."""
+
+    said: str
+    reply: str
+    tool: str | None = None
+    args: dict = field(default_factory=dict)
+    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -16,6 +28,29 @@ class Case:
     said: str
     tool: str
     want: dict[str, list[str]] = field(default_factory=dict)
+    before: tuple[Turn, ...] = ()
+
+
+def history(turns: tuple[Turn, ...] | list[Turn]) -> list[dict[str, str]]:
+    """Earlier turns in the form voice/memory.py Conversation.messages() gives them."""
+    out: list[dict[str, str]] = []
+    for t in turns:
+        out.append({"role": "user", "content": t.said})
+        if t.tool:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps({"tool": t.tool, "args": t.args}),
+                }
+            )
+            out.append(
+                {
+                    "role": "user",
+                    "content": f'<tool_output tool="{t.tool}" ok="true">\n{t.output}\n</tool_output>',
+                }
+            )
+        out.append({"role": "assistant", "content": json.dumps({"answer": t.reply})})
+    return out
 
 
 CASES = [
@@ -173,4 +208,94 @@ CASES = [
     Case("the spoon of tuesday swimming", "ask"),
     Case("um uh the and", "ask"),
     Case("green elephant calculator yesterday", "ask"),
+]
+
+# From the owner's own spoken session (the voice log), and follow-ups that need the
+# earlier turns. Kept apart from CASES: real speech is messier than any template.
+REAL_CASES = [
+    Case(
+        "Make the text file and write about yourself in that file and then name that file double",
+        "write_file",
+        {"path": ["double"]},
+    ),
+    Case("Can't you make a new file?", "ask"),
+    Case("I am thankful for the brave browser.", "ask"),
+    Case("Play a YouTube video.", "open_site", {"site": ["youtube"]}),
+    Case(
+        "Open YouTube and search about Eminem.",
+        "open_site",
+        {"site": ["youtube"], "search": ["eminem"]},
+    ),
+    Case(
+        "create a file and name it budget twenty six",
+        "write_file",
+        {"path": ["budget"]},
+    ),
+    Case(
+        "now read it back to me",
+        "read_file",
+        {"path": ["~/Documents/", "groceries"]},
+        before=(
+            Turn(
+                "make a text file called groceries with rice and dal",
+                "I saved it.",
+                "write_file",
+                {"path": "~/Documents/groceries.txt", "content": "rice and dal"},
+                "Wrote ~/Documents/groceries.txt",
+            ),
+        ),
+    ),
+    Case(
+        "and what about my desktop",
+        "list_dir",
+        {"path": ["~/Desktop"]},
+        before=(
+            Turn(
+                "what's in my downloads",
+                "12 items, newest first: a.pdf, b.png.",
+                "list_dir",
+                {"path": "~/Downloads"},
+                "a.pdf\nb.png",
+            ),
+        ),
+    ),
+    Case(
+        "search for old songs on it",
+        "open_site",
+        {"site": ["youtube"], "search": ["old songs"]},
+        before=(
+            Turn(
+                "open youtube",
+                "Opened youtube.",
+                "open_site",
+                {"site": "youtube"},
+                "Opened youtube.",
+            ),
+        ),
+    ),
+    Case(
+        "rename it to final report",
+        "move_file",
+        {"src": ["draft"], "dst": ["final"]},
+        before=(
+            Turn(
+                "make a file called draft",
+                "I saved it.",
+                "write_file",
+                {"path": "~/Documents/draft.txt", "content": ""},
+                "Wrote ~/Documents/draft.txt",
+            ),
+        ),
+    ),
+    Case(
+        "open spotify",
+        "open_app",
+        {"name": ["spotify"]},
+        before=(Turn("what time is it", "It's 5 pm."),),
+    ),
+    Case(
+        "search it",
+        "ask",
+        before=(Turn("thank you", "You're welcome!"),),
+    ),
 ]

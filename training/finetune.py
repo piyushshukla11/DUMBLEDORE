@@ -30,7 +30,8 @@ MIN_EXAMPLES_FOR_A_REAL_RUN = 200
 
 def read_router_jsonl(path: Path) -> list[dict]:
     """Examples for the spoken-task router (training/make_router_data.py): a system
-    prompt, one request, and one reply that is a tool call or a question back."""
+    prompt, any earlier turns, one request, and one reply that is a tool call or a
+    question back."""
     examples = []
     for number, line in enumerate(
         Path(path).read_text(encoding="utf-8").splitlines(), 1
@@ -43,8 +44,21 @@ def read_router_jsonl(path: Path) -> list[dict]:
             reply = json.loads(messages[-1]["content"])
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"line {number} is not a router example") from exc
-        if roles != ["system", "user", "assistant"]:
-            raise ValueError(f"line {number}: must be system, user, assistant")
+        turns = roles[1:]
+        alternating = all(
+            role == ("user" if i % 2 == 0 else "assistant")
+            for i, role in enumerate(turns)
+        )
+        if (
+            roles[0] != "system"
+            or len(turns) < 2
+            or turns[-1] != "assistant"
+            or not alternating
+        ):
+            raise ValueError(
+                f"line {number}: must be system, then user and assistant in turn, "
+                "ending with the assistant"
+            )
         is_call = isinstance(reply.get("tool"), str) and isinstance(
             reply.get("args"), dict
         )
@@ -52,6 +66,19 @@ def read_router_jsonl(path: Path) -> list[dict]:
             raise ValueError(f"line {number}: the reply is neither a tool call nor ask")
         examples.append({"messages": messages})
     return examples
+
+
+def encode_last_reply(messages, render, tokenize, ignore: int = -100):
+    """Token ids and labels in which only the final reply is learned.
+
+    Earlier turns are context: their replies are the full agent's ({"answer": ...}),
+    not what the router writes, so learning them would teach the wrong format."""
+    prompt = render(messages[:-1], True)
+    full = render(messages, False)
+    if not full.startswith(prompt):
+        raise ValueError("the chat template rewrites earlier turns")
+    before, reply = tokenize(prompt), tokenize(full[len(prompt) :])
+    return before + reply, [ignore] * len(before) + reply
 
 
 def router_stats(examples: list[dict]) -> dict:
@@ -125,7 +152,8 @@ def train(
     def prepare(path: Path) -> list[dict[str, list[int]]]:
         rows, too_long = [], 0
         for example in (read_router_jsonl if args.router else read_jsonl)(path):
-            ids, labels = encode_for_training(example["messages"], render, tokenize)
+            encode = encode_last_reply if args.router else encode_for_training
+            ids, labels = encode(example["messages"], render, tokenize)
             # Cutting an example would cut off the answer, so long ones are left out.
             if len(ids) > args.max_length:
                 too_long += 1

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from router_cases import CASES, Case
+from router_cases import CASES, REAL_CASES, Case, history
 
 
 def by_kind(rows) -> dict[str, tuple[int, int]]:
@@ -49,7 +49,19 @@ def passed(case: Case, got, home: str) -> bool:
     return True
 
 
-async def score(model: str, base_url: str, short: bool = False) -> dict:
+def earlier(case: Case, home: str) -> list:
+    """The case's earlier turns as chat messages, with "~" as this computer's home."""
+    from dumbledore.llm import ChatMessage
+
+    return [
+        ChatMessage(role=m["role"], content=m["content"].replace("~/", home + "/"))
+        for m in history(case.before)
+    ]
+
+
+async def score(
+    model: str, base_url: str, short: bool = False, cases: list[Case] = CASES
+) -> dict:
     from dumbledore.agent.fastpath import FastPath, FastPathLLM
     from dumbledore.assembly import build_registry
     from dumbledore.config import Settings
@@ -73,10 +85,16 @@ async def score(model: str, base_url: str, short: bool = False) -> dict:
         await brain.pick_tool(
             client, "open youtube", registry, apps=apps, sites=sites, short=short
         )
-        for case in CASES:
+        for case in cases:
             start = time.monotonic()
             got = await brain.pick_tool(
-                client, case.said, registry, apps=apps, sites=sites, short=short
+                client,
+                case.said,
+                registry,
+                earlier(case, home),
+                apps=apps,
+                sites=sites,
+                short=short,
             )
             took = time.monotonic() - start
             shown = got if isinstance(got, str) or got is None else {got.tool: got.args}
@@ -107,9 +125,13 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://localhost:11434/v1")
     parser.add_argument("--json", action="store_true", help="print the misses too")
     parser.add_argument("--short", action="store_true", help="the short prompt")
+    parser.add_argument(
+        "--real", action="store_true", help="the owner's real requests and follow-ups"
+    )
     a = parser.parse_args()
     for model in a.models:
-        result = asyncio.run(score(model, a.base_url, a.short))
+        cases = REAL_CASES if a.real else CASES
+        result = asyncio.run(score(model, a.base_url, a.short, cases))
         print(
             f"{model}{' (short prompt)' if a.short else ''}: "
             f"{result['right']}/{result['total']} right, "

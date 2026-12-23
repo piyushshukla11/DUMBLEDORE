@@ -46,7 +46,10 @@ def main() -> int:  # pragma: no cover - needs the training packages and Ollama
     model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.float16)
     model = PeftModel.from_pretrained(model, str(a.adapter)).merge_and_unload()
     model.save_pretrained(str(merged), safe_serialization=True)
-    AutoTokenizer.from_pretrained(str(a.adapter)).save_pretrained(str(merged))
+    # A mid-run checkpoint folder holds no tokenizer: the base model's is the same one.
+    has_tokenizer = (a.adapter / "tokenizer_config.json").exists()
+    tokenizer = AutoTokenizer.from_pretrained(str(a.adapter) if has_tokenizer else base)
+    tokenizer.save_pretrained(str(merged))
     print(f"merged into {merged}")
 
     gguf = merged / f"model-{a.outtype}.gguf"
