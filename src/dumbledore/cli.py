@@ -2303,7 +2303,7 @@ def _voice_gate(settings: Settings, console: Console) -> Any:
 
     if not settings.voice_lock:
         return None
-    voiceprint = spk.Voiceprint.load(settings.data_dir)
+    voiceprint = spk.Voiceprints.load(settings.data_dir)
     if voiceprint is None:
         return None
     embedder = spk.SherpaEmbedder(spk.model_path(settings.data_dir))
@@ -2319,22 +2319,47 @@ def _voice_gate(settings: Settings, console: Console) -> Any:
         raise typer.Exit(code=1) from None
     console.print(
         "Voice lock is on: only the enrolled voice can give requests. "
-        'Anyone else hears "Access denied."',
+        'Anyone else hears "Access denied." '
+        f"({len(voiceprint.prints)} voice print(s), match needed "
+        f"{settings.voice_match_threshold:.2f}.)",
         markup=False,
     )
     return spk.VoiceGate(embedder, voiceprint, settings.voice_match_threshold)
 
 
+def _logged_check(gate: Any, console: Console) -> Callable[[bytes], bool]:
+    """The voice check, with its score written to the log each time (never the words or
+    the audio), so the threshold can be set from real numbers: `voice test-lock`."""
+
+    def check(audio: bytes) -> bool:
+        ok = bool(gate.verify(audio))
+        console.print(gate.explain(), markup=False)
+        return ok
+
+    return check
+
+
 @voice_app.command("enroll")
 def voice_enroll(
     yes: Annotated[bool, typer.Option("--yes", help="Do not ask first.")] = False,
+    add: Annotated[
+        bool,
+        typer.Option(
+            "--add",
+            help="Keep the voice prints you have and add one (for another microphone).",
+        ),
+    ] = False,
+    label: Annotated[
+        str,
+        typer.Option("--label", help='A name for this print, such as "earphones".'),
+    ] = "",
 ) -> None:
     """Teach Dumbledore your voice, so only you can give it requests."""
     from dumbledore.voice import speaker as spk
 
     console = Console()
     settings = load_settings()
-    existing = spk.Voiceprint.load(settings.data_dir)
+    existing = spk.Voiceprints.load(settings.data_dir)
     console.print(
         "You will read five short sentences aloud. Only a list of numbers describing "
         "your voice is saved, in your Dumbledore data folder; the recordings are never "
@@ -2343,8 +2368,19 @@ def voice_enroll(
         markup=False,
         soft_wrap=True,
     )
-    if existing is not None:
-        console.print("A voice is already enrolled; this replaces it.", markup=False)
+    if existing is not None and add:
+        console.print(
+            f"Adding a print to the {len(existing.prints)} you have"
+            + (f' (a print called "{label}" is replaced).' if label else "."),
+            markup=False,
+        )
+    elif existing is not None:
+        console.print(
+            "A voice is already enrolled; this replaces it. To keep it and add a print "
+            "for another microphone, use --add --label NAME.",
+            markup=False,
+            soft_wrap=True,
+        )
     if not spk.model_path(settings.data_dir).is_file():
         console.print(
             "This needs a speaker model (about 26 MB) from the sherpa-onnx project on "
@@ -2369,7 +2405,12 @@ def voice_enroll(
     except KeyboardInterrupt:
         console.print("Cancelled. Nothing was saved.")
         raise typer.Exit(code=1) from None
-    path = print_.save(settings.data_dir)
+    print_.label = label or (settings.mic_device or "")
+    if existing is not None and add:
+        path = existing.with_print(print_).save(settings.data_dir)
+    else:
+        path = print_.save(settings.data_dir)
+    scores = print_.genuine or scores
     console.print(
         f"Saved your voiceprint ({print_.samples} samples) in {path}.\n"
         f"How closely each sample matched the others: "
@@ -2412,6 +2453,93 @@ def voice_forget() -> None:
         else "No voice was enrolled.",
         markup=False,
     )
+
+
+@voice_app.command("test-lock")
+def voice_test_lock(
+    tries: Annotated[
+        int, typer.Option("--tries", min=1, max=20, help="How many sentences to say.")
+    ] = 5,
+    device: Annotated[
+        str | None,
+        typer.Option(
+            "--device", help="Microphone to test (part of a name from `voice devices`)."
+        ),
+    ] = None,
+) -> None:
+    """Say a few sentences and see how your voice scores against the lock. Nothing is saved."""
+    from dumbledore.voice import speaker as spk
+    from dumbledore.voice.endpoint import Outcome, record_utterance
+
+    console = Console()
+    settings = load_settings()
+    prints = spk.Voiceprints.load(settings.data_dir)
+    if prints is None:
+        console.print(
+            "No voice is enrolled. Run `dumbledore voice enroll` first.", markup=False
+        )
+        raise typer.Exit(code=1)
+    embedder = spk.SherpaEmbedder(spk.model_path(settings.data_dir))
+    gate = spk.VoiceGate(embedder, prints, settings.voice_match_threshold)
+    mic = device or settings.mic_device
+    for p in prints.prints:
+        honest = (
+            ", ".join(f"{x:.2f}" for x in p.genuine)
+            or "not recorded (enrolled before 0.73)"
+        )
+        console.print(
+            f"Print {p.label or '(no label)'}: {p.samples} samples, enrolment scores {honest}",
+            markup=False,
+        )
+    console.print(
+        f"Microphone: {mic or 'system default'}. Say anything you would ask, in a normal "
+        "sentence, when asked; recordings stay in memory and are dropped straight after.",
+        markup=False,
+        soft_wrap=True,
+    )
+    scores: list[float] = []
+    try:
+        embedder.load()
+        with MicSource(mic) as source:
+            frames = source.frames()
+            for number in range(1, tries + 1):
+                console.print(f"\n[{number}/{tries}] Speak now.", markup=False)
+                audio, outcome = record_utterance(
+                    frames,
+                    silence_ms=settings.silence_ms,
+                    max_seconds=12.0,
+                    no_speech_seconds=10.0,
+                )
+                if outcome == Outcome.NO_SPEECH or not audio:
+                    console.print("  (heard nothing, skipped)", markup=False)
+                    continue
+                gate.verify(audio)
+                del audio
+                console.print(f"  {gate.explain()}", markup=False)
+                if not gate.last_short:
+                    scores.append(gate.last_score)
+    except AudioError as exc:
+        console.print(str(exc), markup=False, soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    if not scores:
+        return
+    passed = sum(1 for x in scores if x >= settings.voice_match_threshold)
+    console.print(
+        f"\nLet in {passed} of {len(scores)} at the current threshold "
+        f"({settings.voice_match_threshold:.2f}).",
+        markup=False,
+    )
+    want = spk.suggest_threshold(scores, settings.voice_match_threshold)
+    if want is not None:
+        console.print(
+            f"A threshold of {want:.2f} would have let these in. Set "
+            f"voice_match_threshold = {want:.2f} in config.toml if you are sure it was only "
+            "you speaking; it never suggests below "
+            f"{spk.SUGGEST_FLOOR:.2f}. If your scores are low on one microphone, enrolling "
+            "a print for it works better: `dumbledore voice enroll --add --label NAME`.",
+            markup=False,
+            soft_wrap=True,
+        )
 
 
 @voice_app.command("listen")
@@ -2528,7 +2656,7 @@ def voice_listen(
                 transcriber=transcriber,
                 handler=handler,
                 stream_handler=handler,
-                verifier=gate.verify if gate else None,
+                verifier=_logged_check(gate, console) if gate else None,
                 speaker=speaker,
                 silence_ms=settings.silence_ms,
                 max_seconds=settings.max_listen_seconds,

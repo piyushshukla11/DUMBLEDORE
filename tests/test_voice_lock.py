@@ -233,3 +233,187 @@ def test_listening_refuses_to_start_unlocked_when_the_model_is_missing(
         is None
     )
     assert cli._voice_gate(Settings(data_dir=tmp_path / "none"), Console()) is None
+
+
+# ---------------------------------------------------------------- 0.73: prints per mic, scores, short follow-ups
+
+
+def test_an_old_one_print_file_still_loads(tmp_path: Path) -> None:
+    import json
+
+    spk.voiceprint_path(tmp_path).write_text(
+        json.dumps(
+            {
+                "model": spk.MODEL_FILE,
+                "samples": 5,
+                "created": "x",
+                "centroid": [1.0, 0.0],
+            }
+        )
+    )
+    prints = spk.Voiceprints.load(tmp_path)
+    assert prints is not None and len(prints.prints) == 1
+    assert prints.prints[0].centroid == [1.0, 0.0] and prints.samples == 5
+
+
+def test_a_voice_matches_its_closest_print_and_prints_are_kept_per_label(
+    tmp_path: Path,
+) -> None:
+    laptop = spk.Voiceprint([1.0, 0.0], 5, label="laptop")
+    ears = spk.Voiceprint([0.0, 1.0], 5, label="earphones", genuine=[0.8, 0.7])
+    spk.Voiceprints([laptop]).with_print(ears).save(tmp_path)
+    prints = spk.Voiceprints.load(tmp_path)
+    assert prints is not None and [p.label for p in prints.prints] == [
+        "laptop",
+        "earphones",
+    ]
+    assert prints.prints[1].genuine == [0.8, 0.7]
+    assert prints.best([0.1, 0.9])[1] == "earphones"
+    # enrolling the same microphone again replaces its print, not the others
+    again = prints.with_print(spk.Voiceprint([0.6, 0.8], 5, label="earphones"))
+    assert [p.centroid for p in again.prints] == [[1.0, 0.0], [0.6, 0.8]]
+
+
+def test_saving_one_print_replaces_them_all(tmp_path: Path) -> None:
+    spk.Voiceprints(
+        [
+            spk.Voiceprint([1.0, 0.0], 5, label="a"),
+            spk.Voiceprint([0.0, 1.0], 5, label="b"),
+        ]
+    ).save(tmp_path)
+    spk.Voiceprint([0.5, 0.5], 5).save(tmp_path)
+    prints = spk.Voiceprints.load(tmp_path)
+    assert prints is not None and len(prints.prints) == 1
+
+
+def test_the_gate_uses_every_print_and_explains_itself() -> None:
+    prints = spk.Voiceprints(
+        [
+            spk.Voiceprint([0.0, 1.0], 5, label="laptop"),
+            spk.Voiceprint([1.0, 0.0], 5, label="ears"),
+        ]
+    )
+    g = spk.VoiceGate(FakeEmbedder(), prints, 0.7)
+    assert g.verify(pcm(1.5)) is True
+    assert g.explain() == "voice check: match, 1.00 (needs 0.70, closest print: ears)"
+    assert g.verify(pcm(0.3)) is False and "too short" in g.explain()
+    g2 = spk.VoiceGate(FakeEmbedder(), spk.Voiceprint([0.6, 0.8], 5), 0.7)
+    assert g2.verify(pcm(1.5)) is False
+    assert g2.explain() == "voice check: no match, 0.60 (needs 0.70)"
+
+
+def test_leave_one_out_scores_are_lower_than_self_scores() -> None:
+    samples = [[1.0, 0.1], [1.0, -0.1], [0.9, 0.4]]
+    honest = spk.leave_one_out(samples)
+    centroid = spk.average(samples)
+    flattering = [spk.cosine(centroid, e) for e in samples]
+    assert len(honest) == 3 and all(
+        h <= f + 1e-9 for h, f in zip(honest, flattering, strict=True)
+    )
+    assert spk.leave_one_out([[1.0, 0.0]]) == []
+
+
+def test_a_suggested_threshold_stays_between_the_floor_and_the_current_one() -> None:
+    assert spk.suggest_threshold([0.8, 0.9], 0.7) is None  # all let in already
+    assert spk.suggest_threshold([0.62, 0.75, 0.8], 0.7) == 0.57
+    assert spk.suggest_threshold([0.2, 0.9], 0.7) == spk.SUGGEST_FLOOR
+    assert spk.suggest_threshold([], 0.7) is None
+
+
+def test_enrolling_keeps_honest_same_voice_scores() -> None:
+    frames = stream(
+        *(x for _ in range(3) for x in (noise(300), tone(1800), noise(1500)))
+    )
+    voiceprint, _ = spk.enroll(
+        frames, FakeEmbedder(), prompts=("a", "b", "c"), say=lambda t: None
+    )
+    assert len(voiceprint.genuine) == 3
+
+
+def _first_only():
+    calls = {"n": 0}
+
+    def verifier(audio: bytes) -> bool:
+        calls["n"] += 1
+        return (
+            calls["n"] == 1
+        )  # the first request is the owner; later ones cannot be judged
+
+    return verifier
+
+
+def test_a_short_follow_up_in_a_verified_conversation_is_let_in(monkeypatch) -> None:
+    from dumbledore.voice import session as voice_session
+
+    monkeypatch.setattr(
+        voice_session, "MIN_SECONDS", 30.0
+    )  # every recording counts as short
+    asked: list[str] = []
+    frames = stream(
+        WAKE, noise(500), tone(1000), noise(1500), noise(300), tone(500), noise(1500)
+    )
+    session, statuses = lock_session(
+        frames,
+        _first_only(),
+        follow_up_seconds=6.0,
+        handler=lambda t: asked.append(t) or "ok",
+    )
+    session.run(max_turns=2)
+    assert len(asked) == 2 and "denied" not in statuses
+
+
+def test_a_short_request_that_starts_a_conversation_is_still_refused(
+    monkeypatch,
+) -> None:
+    from dumbledore.voice import session as voice_session
+
+    monkeypatch.setattr(voice_session, "MIN_SECONDS", 30.0)
+    session, _ = lock_session(
+        stream(WAKE, noise(500), tone(500), noise(1500)), lambda a: False
+    )
+    turn = session.run_once()
+    assert turn is not None and turn.denied
+
+
+def test_the_short_follow_up_trust_runs_out(monkeypatch) -> None:
+    from dumbledore.voice import session as voice_session
+
+    monkeypatch.setattr(voice_session, "MIN_SECONDS", 30.0)
+    monkeypatch.setattr(voice_session, "TRUST_SHORT_SECONDS", -1.0)
+    asked: list[str] = []
+    frames = stream(
+        WAKE, noise(500), tone(1000), noise(1500), noise(300), tone(500), noise(1500)
+    )
+    session, statuses = lock_session(
+        frames,
+        _first_only(),
+        follow_up_seconds=6.0,
+        handler=lambda t: asked.append(t) or "ok",
+    )
+    session.run(max_turns=2)
+    assert len(asked) == 1 and "denied" in statuses
+
+
+def test_a_long_follow_up_from_someone_else_is_still_refused(monkeypatch) -> None:
+    asked: list[str] = []
+    frames = stream(
+        WAKE, noise(500), tone(1000), noise(1500), noise(300), tone(1500), noise(1500)
+    )
+    session, statuses = lock_session(
+        frames,
+        _first_only(),
+        follow_up_seconds=6.0,
+        handler=lambda t: asked.append(t) or "ok",
+    )
+    session.run(max_turns=2)
+    assert len(asked) == 1 and "denied" in statuses
+
+
+def test_each_voice_check_is_logged_with_its_score(capsys) -> None:
+    from rich.console import Console
+
+    from dumbledore.cli import _logged_check
+
+    check = _logged_check(gate(0.7), Console())
+    assert check(pcm(1.5)) is True
+    assert "voice check: match, 1.00 (needs 0.70)" in capsys.readouterr().out
