@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="256" viewBox="0 0 760 256" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="The trained 0.5B router beats the 3B model at its job">
+<title>The trained 0.5B router beats the 3B model at its job</title>
+<rect width="760" height="256" rx="8" fill="#191919"/>
+<text x="24" y="32" font-size="17" font-weight="600" fill="#efefef">The trained 0.5B router beats the 3B model at its job</text>
+<text x="24" y="52" font-size="12.5" fill="#9c9c9c">Turning a spoken task into one action, in Ollama on Intel Arc graphics (23 Dec 2026)</text>
+<text x="24" y="130.5" font-size="13" fill="#efefef">qwen2.5:3b (used when unset)</text>
+<text x="24" y="170.5" font-size="13" fill="#efefef">Router v1 (1 hour of training)</text>
+<text x="24" y="210.5" font-size="13" fill="#efefef">Router v2</text>
+<text x="234.0" y="80" font-size="14" font-weight="600" fill="#efefef">Right</text>
+<text x="234.0" y="98" font-size="12" fill="#9c9c9c">of 48 held-out requests, higher is better</text>
+<line x1="234.5" y1="108" x2="234.5" y2="224" stroke="#383838" stroke-width="1"/>
+<path d="M235.0,115.0h104.5625a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-104.5625z" fill="#338ced"/>
+<text x="349.5625" y="130.5" font-size="13" fill="#efefef">27</text>
+<path d="M235.0,155.0h176.9375a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-176.9375z" fill="#338ced"/>
+<text x="421.9375" y="170.5" font-size="13" fill="#efefef">45</text>
+<path d="M235.0,195.0h184.97916666666666a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-184.97916666666666z" fill="#338ced"/>
+<text x="429.97916666666663" y="210.5" font-size="13" fill="#efefef">47</text>
+<text x="511.0" y="80" font-size="14" font-weight="600" fill="#efefef">Median time</text>
+<text x="511.0" y="98" font-size="12" fill="#9c9c9c">seconds per request, lower is better</text>
+<line x1="511.5" y1="108" x2="511.5" y2="224" stroke="#383838" stroke-width="1"/>
+<path d="M512.0,115.0h161.65833333333333a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-161.65833333333333z" fill="#338ced"/>
+<text x="683.6583333333333" y="130.5" font-size="13" fill="#efefef">1.03 s</text>
+<path d="M512.0,155.0h41.03333333333334a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-41.03333333333334z" fill="#338ced"/>
+<text x="563.0333333333333" y="170.5" font-size="13" fill="#efefef">0.28 s</text>
+<path d="M512.0,195.0h44.25a4,4 0 0 1 4,4v14a4,4 0 0 1 -4,4h-44.25z" fill="#338ced"/>
+<text x="566.25" y="210.5" font-size="13" fill="#efefef">0.30 s</text>
+<text x="24" y="242" font-size="11.5" fill="#9c9c9c">Source: training/eval_router.py. 48 requests, so about ±7 right is noise.</text>
+</svg>
