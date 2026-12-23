@@ -23,14 +23,24 @@ ShellRoot {
     readonly property color lineColor: mode === "denied" ? "#ff5a5a" : "#be82ff"
 
     FileView {
+        id: stateFile
+        property bool missing: false
         path: root.statePath
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
+            missing = false
             const word = text().trim()
             root.mode = ["ready", "hearing", "thinking", "speaking", "denied"].indexOf(word) >= 0 ? word : "idle"
         }
-        onLoadFailed: root.mode = "idle"
+        onLoadFailed: { missing = true; root.mode = "idle" }
+    }
+    // A file that does not exist yet cannot be watched, so look again until it does.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: stateFile.missing
+        onTriggered: stateFile.reload()
     }
 
     // Where the mouse is. Only asked for while the ball is following it.
