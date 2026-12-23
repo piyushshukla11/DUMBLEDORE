@@ -334,7 +334,7 @@ class VoiceSession:
     def _ask_aloud(self, question: str) -> bool:
         self._status("speaking")
         self._speaker.speak(question)  # type: ignore[union-attr]
-        self._status("follow-up")
+        self._status("asking")
         audio, outcome = record_utterance(
             self._frames,
             silence_ms=self._silence_ms,

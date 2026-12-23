@@ -306,6 +306,7 @@ async def _run_agent(
     on_event: EventCallback | None = None,
     on_plan: PlanCallback | None = None,
     on_token: TokenCallback | None = None,
+    on_start: Callable[[str, dict[str, Any]], None] | None = None,
     can_escalate: bool = False,
     handoff: str | None = None,
     constrain: bool = False,
@@ -589,6 +590,10 @@ async def _run_agent(
             )
             continue
 
+        if on_start is not None:
+            on_start(
+                tool.name, validated_args.model_dump()
+            )  # it was allowed; it runs now
         result = await tool.run(validated_args)
         event = ToolCallEvent(
             tool=tool.name,
