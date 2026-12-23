@@ -5,7 +5,7 @@ import json
 import math
 import os
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -59,25 +59,70 @@ def seconds(pcm: bytes) -> float:
 
 @dataclass
 class Voiceprint:
-    """What identifies a voice: a list of numbers. The recordings are never kept."""
+    """What identifies a voice on one microphone: a list of numbers. The recordings are
+    never kept. `genuine` holds how well each enrolment sample matched the others (each
+    one left out of the average in turn): your real scores, used to suggest a threshold."""
 
     centroid: list[float]
     samples: int
     model: str = MODEL_FILE
     created: str = ""
+    label: str = ""
+    genuine: list[float] = field(default_factory=list)
 
     def score(self, embedding: list[float]) -> float:
         return cosine(self.centroid, embedding)
 
-    def save(self, data_dir: Path) -> Path:
-        path = voiceprint_path(data_dir)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        body = {
-            "model": self.model,
+    def _body(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
             "samples": self.samples,
             "created": self.created or datetime.now(UTC).isoformat(timespec="seconds"),
             "centroid": self.centroid,
+            "genuine": self.genuine,
         }
+
+    def save(self, data_dir: Path) -> Path:
+        """Replace any enrolled voice with this one."""
+        return Voiceprints([self]).save(data_dir)
+
+    @classmethod
+    def load(cls, data_dir: Path) -> Voiceprint | None:
+        """The first enrolled print (see Voiceprints for all of them)."""
+        prints = Voiceprints.load(data_dir)
+        return prints.prints[0] if prints else None
+
+
+@dataclass
+class Voiceprints:
+    """Every enrolled print of the owner's voice, one per microphone (`voice enroll --add`).
+    A voice matches when it is close to any of them: a Bluetooth headset in call mode
+    sounds very different from the laptop's own microphone."""
+
+    prints: list[Voiceprint]
+    model: str = MODEL_FILE
+
+    @property
+    def samples(self) -> int:
+        return sum(p.samples for p in self.prints)
+
+    def best(self, embedding: list[float]) -> tuple[float, str]:
+        """The closest print's score and label."""
+        scored = [(p.score(embedding), p.label) for p in self.prints]
+        return max(scored, key=lambda s: s[0]) if scored else (0.0, "")
+
+    def score(self, embedding: list[float]) -> float:
+        return self.best(embedding)[0]
+
+    def with_print(self, extra: Voiceprint) -> Voiceprints:
+        """These prints plus another; one with the same label is replaced."""
+        kept = [p for p in self.prints if not extra.label or p.label != extra.label]
+        return Voiceprints([*kept, extra], self.model)
+
+    def save(self, data_dir: Path) -> Path:
+        path = voiceprint_path(data_dir)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        body = {"model": self.model, "prints": [p._body() for p in self.prints]}
         scratch = path.with_suffix(".tmp")
         fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -86,18 +131,29 @@ class Voiceprint:
         return path
 
     @classmethod
-    def load(cls, data_dir: Path) -> Voiceprint | None:
+    def load(cls, data_dir: Path) -> Voiceprints | None:
+        """The enrolled prints, or None. Reads the older one-print file too."""
         try:
             body = json.loads(voiceprint_path(data_dir).read_text(encoding="utf-8"))
-            centroid = [float(x) for x in body["centroid"]]
-            if not centroid or body.get("model") != MODEL_FILE:
+            if body.get("model") != MODEL_FILE:
                 return None  # made with another model: it would not compare
-            return cls(
-                centroid,
-                int(body.get("samples", 0)),
-                body["model"],
-                body.get("created", ""),
-            )
+            raw = body.get("prints", [body])
+            prints = []
+            for item in raw:
+                centroid = [float(x) for x in item["centroid"]]
+                if not centroid:
+                    return None
+                prints.append(
+                    Voiceprint(
+                        centroid,
+                        int(item.get("samples", 0)),
+                        body["model"],
+                        item.get("created", ""),
+                        str(item.get("label", "") or ""),
+                        [float(x) for x in item.get("genuine", []) or []],
+                    )
+                )
+            return cls(prints, body["model"]) if prints else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
@@ -117,6 +173,38 @@ def average(embeddings: list[list[float]]) -> list[float]:
         norm = math.sqrt(sum(x * x for x in e)) or 1.0
         normed.append([x / norm for x in e])
     return [sum(col) / len(normed) for col in zip(*normed, strict=True)]
+
+
+def leave_one_out(embeddings: list[list[float]]) -> list[float]:
+    """How well each sample matches the average of the others: honest same-voice scores
+    (a sample compared with an average that includes itself always looks too good)."""
+    if len(embeddings) < 2:
+        return []
+    return [
+        cosine(average(embeddings[:i] + embeddings[i + 1 :]), e)
+        for i, e in enumerate(embeddings)
+    ]
+
+
+# A suggested threshold never goes below this. Other people's voices usually score far
+# lower with this model, but that was only checked with generated voices (verify).
+SUGGEST_FLOOR = 0.45
+SUGGEST_MARGIN = 0.05
+
+
+def suggest_threshold(scores: list[float], current: float) -> float | None:
+    """A threshold that would have let in nearly all of these owner scores, or None when
+    the current one already does. Never below SUGGEST_FLOOR, never above `current`."""
+    if not scores:
+        return None
+    ordered = sorted(scores)
+    low = (
+        ordered[max(0, int(len(ordered) * 0.1) - 1)]
+        if len(ordered) >= 10
+        else ordered[0]
+    )
+    want = round(max(SUGGEST_FLOOR, low - SUGGEST_MARGIN), 2)
+    return want if want < current else None
 
 
 class SherpaEmbedder:
@@ -158,25 +246,40 @@ class SherpaEmbedder:
 
 
 class VoiceGate:
-    """Says whether some speech is the enrolled voice."""
+    """Says whether some speech is the enrolled voice, and remembers why (`explain`)."""
 
     def __init__(
         self,
         embedder: Any,
-        voiceprint: Voiceprint,
+        voiceprint: Voiceprint | Voiceprints,
         threshold: float = 0.70,
     ) -> None:
         self._embedder = embedder
-        self._voiceprint = voiceprint
+        self._prints = (
+            voiceprint
+            if isinstance(voiceprint, Voiceprints)
+            else Voiceprints([voiceprint])
+        )
         self.threshold = threshold
         self.last_score = 0.0
+        self.last_label = ""
+        self.last_short = False
 
     def verify(self, pcm: bytes) -> bool:
-        self.last_score = 0.0
-        if seconds(pcm) < MIN_SECONDS:
+        self.last_score, self.last_label = 0.0, ""
+        self.last_short = seconds(pcm) < MIN_SECONDS
+        if self.last_short:
             return False  # too short to recognise anyone
-        self.last_score = self._voiceprint.score(self._embedder.embed(pcm))
+        self.last_score, self.last_label = self._prints.best(self._embedder.embed(pcm))
         return self.last_score >= self.threshold
+
+    def explain(self) -> str:
+        """One line for the log: the score against the threshold (no words, no audio)."""
+        if self.last_short:
+            return f"voice check: too short to judge (under {MIN_SECONDS:.1f} s)"
+        on = f", closest print: {self.last_label}" if self.last_label else ""
+        verdict = "match" if self.last_score >= self.threshold else "no match"
+        return f"voice check: {verdict}, {self.last_score:.2f} (needs {self.threshold:.2f}{on})"
 
 
 def download_model(
@@ -248,4 +351,5 @@ def enroll(
             )
     centroid = average(embeddings)
     scores = [cosine(centroid, e) for e in embeddings]
-    return Voiceprint(centroid, len(embeddings)), scores
+    genuine = [round(x, 4) for x in leave_one_out(embeddings)]
+    return Voiceprint(centroid, len(embeddings), genuine=genuine), scores

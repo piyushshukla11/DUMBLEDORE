@@ -451,6 +451,74 @@ def ask(rng, home):
     return rng.choice(NONSENSE), {"ask": rng.choice(ASK_REPLIES)}
 
 
+SELF_TEXT = (
+    "I am Dumbledore, a voice assistant that runs on this computer. I can open apps "
+    "and websites, find and write files, keep notes and reminders, and look at the screen."
+)
+NAMES_LATE = [
+    "story",
+    "plans",
+    "budget 2026",
+    "trip",
+    "letters",
+    "my notes",
+    "week",
+    "goals",
+]
+
+
+def write_file_named_late(rng, home):
+    """The name comes last, or in other words than "called"."""
+    name, content = rng.choice(NAMES_LATE), rng.choice(CONTENTS)
+    path = f"{home}/Documents/{file_part(name)}"
+    form = rng.randrange(5)
+    if form == 0:
+        return (
+            f"make a text file and write {content} in it and then name it {name}",
+            call("write_file", path=path, content=content),
+        )
+    if form == 1:
+        return f"create a file and name it {name}", call(
+            "write_file", path=path, content=""
+        )
+    if form == 2:
+        return f"make a new file, call it {name}", call(
+            "write_file", path=path, content=""
+        )
+    if form == 3:
+        return (
+            f"make the text file and write about yourself in that file and then name that file {name}",
+            call("write_file", path=path, content=SELF_TEXT),
+        )
+    return f"write about yourself in a file named {name}", call(
+        "write_file", path=path, content=SELF_TEXT
+    )
+
+
+UNCLEAR = [
+    ("can you make a new file", "What should I call the file?"),
+    ("couldn't you create another file", "What should I call the file?"),
+    ("make a file", "What should I call the file?"),
+    ("open it", "What should I open?"),
+    ("search for it", "What should I search for?"),
+    ("play it", "What should I play?"),
+    ("rename it", "Which file, and what should it be called?"),
+    ("delete that", "Which file do you mean?"),
+    ("i'm grateful for the {app} program", "Should I open {app}?"),
+    ("i really like {app}", "Should I open {app}?"),
+    ("my friend uses {site} a lot", "Should I open {site}?"),
+    ("the {app} app is slow today", "Should I open {app}?"),
+]
+
+
+def unclear(rng, home):
+    """Too little to act on, or a remark rather than a request: ask."""
+    words, question = rng.choice(UNCLEAR)
+    app, site = rng.choice(APPS), rng.choice(SITES)
+    words = words.format(app=app, site=site)
+    return words, {"ask": question.format(app=app, site=site)}
+
+
 MAKERS = {
     write_file: 3,
     read_file: 1,
@@ -468,7 +536,110 @@ MAKERS = {
     summarize: 1,
     look_at_screen: 1,
     ask: 1,
+    write_file_named_late: 2,
+    unclear: 2,
 }
+
+FOLLOW_SHARE = 0.3  # how many examples come after an earlier turn
+
+
+def _turn(said: str, reply: str, tool: str | None = None, args=None, output: str = ""):
+    """One earlier turn, as voice/memory.py passes it on."""
+    out = [{"role": "user", "content": said}]
+    if tool:
+        out.append(
+            {
+                "role": "assistant",
+                "content": json.dumps({"tool": tool, "args": args or {}}),
+            }
+        )
+        out.append(
+            {
+                "role": "user",
+                "content": f'<tool_output tool="{tool}" ok="true">\n{output}\n</tool_output>',
+            }
+        )
+    out.append({"role": "assistant", "content": json.dumps({"answer": reply})})
+    return out
+
+
+def follow_up(rng, home):
+    """An earlier turn, then a request that needs it ("read it back", "search X on it"),
+    or one that does not and must not be bent towards it."""
+    form = rng.randrange(7)
+    name = rng.choice(FILE_NAMES)
+    path = f"{home}/Documents/{file_part(name)}"
+    wrote = _turn(
+        f"make a text file called {name}",
+        "I saved it.",
+        "write_file",
+        {"path": path, "content": ""},
+        f"Wrote {path}",
+    )
+    if form == 0:
+        said = rng.choice(["read it back to me", "now read it", "what's in it"])
+        return wrote, said, call("read_file", path=path)
+    if form == 1:
+        new = rng.choice([n for n in FILE_NAMES if n != name])
+        said = rng.choice([f"rename it to {new}", f"call it {new} instead"])
+        return (
+            wrote,
+            said,
+            call("move_file", src=path, dst=f"{home}/Documents/{file_part(new)}"),
+        )
+    if form == 2:
+        k1, k2 = rng.sample(list(FOLDERS), 2)
+        before = _turn(
+            f"what's in my {k1}",
+            "3 items, newest first: a.pdf, b.png, c.txt.",
+            "list_dir",
+            {"path": f"{home}/{FOLDERS[k1]}"},
+            "a.pdf\nb.png\nc.txt",
+        )
+        said = rng.choice([f"and my {k2}?", f"now {k2}", f"how about the {k2} folder"])
+        return before, said, call("list_dir", path=f"{home}/{FOLDERS[k2]}")
+    if form == 3:
+        site, q = rng.choice(SEARCH_SITES), rng.choice(QUERIES)
+        before = _turn(
+            f"open {site}",
+            f"Opened {site}.",
+            "open_site",
+            {"site": site},
+            f"Opened {site}.",
+        )
+        said = rng.choice(
+            [f"search for {q} on it", f"now search {q} there", f"search {q} on that"]
+        )
+        return before, said, call("open_site", site=site, search=q)
+    if form == 4:
+        word = rng.choice(FIND_WORDS)
+        key = rng.choice(list(FOLDERS))
+        before = _turn(
+            f"find my {word}",
+            "I found nothing with that name.",
+            "find_file",
+            {"name": word},
+            "Nothing found.",
+        )
+        said = rng.choice([f"look for it in {key}", f"try my {key} folder"])
+        return (
+            before,
+            said,
+            call("find_file", name=word, folder=f"{home}/{FOLDERS[key]}"),
+        )
+    if form == 5:
+        before = _turn(
+            rng.choice(["thank you", "what time is it", "hello"]),
+            rng.choice(["You're welcome!", "It's 5 pm.", "Hello!"]),
+        )
+        words, question = rng.choice(UNCLEAR[3:8])
+        return before, words, {"ask": question}
+    # An unrelated new request: the earlier turn must not change it.
+    maker = rng.choice(
+        [open_app, find_file, add_reminder, list_dir, open_site, git_status]
+    )
+    words, reply = maker(rng, home)
+    return wrote, words, reply
 
 
 def system_prompt(tools_json: str, home: str, short: bool = True) -> str:
@@ -502,7 +673,7 @@ def real_tools_json() -> str:
 
 
 def make(
-    count: int, seed: int, tools_json: str, short: bool = True
+    count: int, seed: int, tools_json: str, short: bool = True, follow: bool = True
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed)
     makers = [m for m, w in MAKERS.items() for _ in range(w)]
@@ -512,10 +683,16 @@ def make(
     while len(out) < count and tries < count * 20:
         tries += 1
         home = rng.choice(HOMES)
-        maker = rng.choice(makers)
-        words, reply = maker(rng, home)
+        earlier: list[dict[str, str]] = []
+        if follow and rng.random() < FOLLOW_SHARE:
+            earlier, words, reply = follow_up(rng, home)
+            kind = "follow_up"
+        else:
+            maker = rng.choice(makers)
+            words, reply = maker(rng, home)
+            kind = maker.__name__
         said = spoken(rng, words)
-        key = said.lower().strip(" .?")
+        key = (json.dumps(earlier) if earlier else "") + said.lower().strip(" .?")
         if key in seen:
             continue
         seen.add(key)
@@ -526,10 +703,11 @@ def make(
                         "role": "system",
                         "content": system_prompt(tools_json, home, short),
                     },
+                    *earlier,
                     {"role": "user", "content": said},
                     {"role": "assistant", "content": json.dumps(reply)},
                 ],
-                "kind": maker.__name__,
+                "kind": kind,
             }
         )
     return out
@@ -538,10 +716,10 @@ def make(
 def check_no_overlap(examples: list[dict[str, Any]]) -> list[str]:
     """Test requests that also appear in the training data (should be none)."""
     sys.path.insert(0, str(Path(__file__).parent))
-    from router_cases import CASES
+    from router_cases import CASES, REAL_CASES
 
-    said = {e["messages"][1]["content"].lower().strip(" .?") for e in examples}
-    return [c.said for c in CASES if c.said.lower().strip(" .?") in said]
+    said = {e["messages"][-2]["content"].lower().strip(" .?") for e in examples}
+    return [c.said for c in CASES + REAL_CASES if c.said.lower().strip(" .?") in said]
 
 
 def main() -> None:
