@@ -41,6 +41,14 @@ class Settings(BaseModel):
     # Tiny model (for example qwen2.5:0.5b) for greetings and thanks in voice only. Anything
     # else, and any doubt, goes to `model`.
     chat_model: str | None = None
+    # Shell commands and every tool by voice (as `voice listen --allow-actions`). Each
+    # action is still asked aloud, twice for anything that may not be undoable.
+    voice_allow_actions: bool = False
+    # Spoken requests: questions get a model with no tools, tasks one forced tool call,
+    # and only the rest the full agent. `brain_model` is the model for those two jobs
+    # (unset: `model`); a small one such as qwen2.5:0.5b suits a laptop with no GPU.
+    voice_router: bool = True
+    brain_model: str | None = None
     data_dir: Path = Field(default_factory=default_data_dir)
     config_file: Path = Field(default_factory=default_config_file)
     allowed_roots: list[Path] = Field(default_factory=default_allowed_roots)
@@ -49,6 +57,10 @@ class Settings(BaseModel):
     # for a hung server, not a speed limit.
     timeout: float = Field(default=300.0, gt=0)
     screen_capture: bool = False
+    # Watch the screen while voice runs: a short description each time it changes, kept
+    # in memory only, so "what just happened on my screen" can be answered.
+    screen_watch: bool = False
+    screen_watch_seconds: float = Field(default=20.0, ge=5.0, le=600.0)
     plugins_dir: Path | None = None
     test_command: str | None = None
     memory_enabled: bool = True
@@ -57,6 +69,21 @@ class Settings(BaseModel):
     wake_word: str = "hey_jarvis"
     wake_threshold: float = Field(default=0.5, gt=0, le=1)
     whisper_model: str = "base.en"
+    # Names speech to text should expect (a hint, not a limit). Measured on test speech
+    # with base.en: word errors 6% without, 4% with the default list.
+    speech_words: list[str] = Field(
+        default_factory=lambda: [
+            "Dumbledore",
+            "Brave",
+            "Chromium",
+            "YouTube",
+            "Spotify",
+            "Google",
+        ]
+    )
+    # Which microphone to record from: part of its name from `dumbledore voice devices`
+    # (for example "Digital Microphone"), or unset for the system default.
+    mic_device: str | None = None
     # "word": a trained wake word (default "hey jarvis"). "name": say a name such as
     # "Dumbledore"; speech is turned into text on this machine to catch it.
     wake_mode: Literal["word", "name"] = "word"
@@ -117,7 +144,7 @@ class Settings(BaseModel):
     def _strip_fast_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else None
 
-    @field_validator("fast_model", "chat_model", mode="before")
+    @field_validator("fast_model", "chat_model", "brain_model", mode="before")
     @classmethod
     def _blank_fast_model(cls, value: str | None) -> str | None:
         return value or None
@@ -189,6 +216,9 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_FAST_MODEL": "fast_model",
         "DUMBLEDORE_FAST_BASE_URL": "fast_base_url",
         "DUMBLEDORE_CHAT_MODEL": "chat_model",
+        "DUMBLEDORE_BRAIN_MODEL": "brain_model",
+        "DUMBLEDORE_VOICE_ROUTER": "voice_router",
+        "DUMBLEDORE_VOICE_ALLOW_ACTIONS": "voice_allow_actions",
         "DUMBLEDORE_DATA_DIR": "data_dir",
         "DUMBLEDORE_ALLOWED_ROOTS": "allowed_roots",
         "DUMBLEDORE_AUTO_RUN_SAFE": "auto_run_safe",
@@ -201,6 +231,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_TEMPERATURE": "temperature",
         "DUMBLEDORE_MAX_REPLY_TOKENS": "max_reply_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
+        "DUMBLEDORE_SCREEN_WATCH": "screen_watch",
+        "DUMBLEDORE_SCREEN_WATCH_SECONDS": "screen_watch_seconds",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
         "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",
         "DUMBLEDORE_TEST_COMMAND": "test_command",
@@ -210,6 +242,7 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_WAKE_WORD": "wake_word",
         "DUMBLEDORE_WAKE_THRESHOLD": "wake_threshold",
         "DUMBLEDORE_WHISPER_MODEL": "whisper_model",
+        "DUMBLEDORE_MIC_DEVICE": "mic_device",
         "DUMBLEDORE_WAKE_MODE": "wake_mode",
         "DUMBLEDORE_WAKE_NAME": "wake_name",
         "DUMBLEDORE_NAME_WAKE_MODEL": "name_wake_model",

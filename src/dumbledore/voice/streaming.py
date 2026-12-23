@@ -28,6 +28,7 @@ class StreamingSpeech:
         self._cancelled = False
         self.said: list[str] = []
         self.queued = 0
+        self._pending = 0  # sentences said but not yet finished playing
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
@@ -36,6 +37,8 @@ class StreamingSpeech:
         if not self._cancelled:
             if not filler:
                 self.queued += 1
+            with self._lock:
+                self._pending += 1
             self._queue.put(sentence)
 
     def finish(self) -> None:
@@ -44,7 +47,14 @@ class StreamingSpeech:
 
     @property
     def idle(self) -> bool:
+        """Finished for good: no more sentences will be spoken."""
         return not self._worker.is_alive()
+
+    @property
+    def quiet(self) -> bool:
+        """Nothing playing or waiting to play right now (more may still come)."""
+        with self._lock:
+            return self._pending == 0
 
     def cancel(self) -> None:
         with self._lock:
@@ -68,6 +78,8 @@ class StreamingSpeech:
                 playback = self._start(sentence)
                 self._current = playback
             if playback is None:
+                with self._lock:
+                    self._pending -= 1
                 continue
             if not self.said:
                 self._on_first()
@@ -75,3 +87,4 @@ class StreamingSpeech:
             playback.wait()
             with self._lock:
                 self._current = None
+                self._pending -= 1

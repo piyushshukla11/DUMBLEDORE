@@ -205,6 +205,11 @@ class NameDetector:
         self.phrase_audio = b""
         self._seg.reset()
 
+    def request_in(self, text: str) -> str | None:
+        """What follows the name in `text`, or None when the name is not in it."""
+        heard, after = find_name(text, self.name, self.aliases)
+        return after if heard else None
+
     def process(self, frame: bytes) -> bool:
         audio = self._seg.feed(frame)
         if audio is None:

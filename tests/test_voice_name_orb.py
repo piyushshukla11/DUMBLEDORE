@@ -82,7 +82,7 @@ def test_reset_clears_what_was_carried() -> None:
 
 
 def test_a_request_said_with_the_name_needs_no_second_recording() -> None:
-    stt = FakeSTT("should not be used")
+    stt = FakeSTT("dumbledore what time is it please")
     det = NameDetector(SayThis("dumbledore what time is it"))
     frames = iter(
         list(split_frames(noise(400) + tone(1200) + noise(1500)))
@@ -90,10 +90,32 @@ def test_a_request_said_with_the_name_needs_no_second_recording() -> None:
     )
     session, statuses = make(frames, detector=det, transcriber=stt)
     turn = session.run_once()
-    assert turn is not None and turn.heard == "what time is it"
-    assert turn.reply == "you said what time is it"
-    assert stt.heard == []  # nothing was recorded or transcribed a second time
+    # The main model re-reads the same phrase (one transcription, no new recording),
+    # and its reading of the words after the name is the one used.
+    assert turn is not None and turn.heard == "what time is it please"
+    assert len(stt.heard) == 1
     assert statuses == ["waiting", "thinking"]
+
+
+def test_the_first_reading_is_kept_when_the_better_one_lost_the_name() -> None:
+    stt = FakeSTT("the time is it")
+    det = NameDetector(SayThis("dumbledore what time is it"))
+    frames = iter(
+        list(split_frames(noise(400) + tone(1200) + noise(1500)))
+        + list(split_frames(noise(9000)))
+    )
+    session, _ = make(frames, detector=det, transcriber=stt)
+    turn = session.run_once()
+    assert turn is not None and turn.heard == "what time is it"
+
+
+def test_request_in_finds_the_words_after_the_name() -> None:
+    det = NameDetector(SayThis(""))
+    assert (
+        det.request_in("Dumbledore, open the Brave browser.")
+        == "open the Brave browser"
+    )
+    assert det.request_in("open the browser") is None
 
 
 def test_the_name_alone_then_the_request_still_works() -> None:
