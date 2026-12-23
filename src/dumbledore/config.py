@@ -57,6 +57,10 @@ class Settings(BaseModel):
     # for a hung server, not a speed limit.
     timeout: float = Field(default=300.0, gt=0)
     screen_capture: bool = False
+    # Watch the screen while voice runs: a short description each time it changes, kept
+    # in memory only, so "what just happened on my screen" can be answered.
+    screen_watch: bool = False
+    screen_watch_seconds: float = Field(default=20.0, ge=5.0, le=600.0)
     plugins_dir: Path | None = None
     test_command: str | None = None
     memory_enabled: bool = True
@@ -227,6 +231,8 @@ def load_settings(config_file: Path | None = None) -> Settings:
         "DUMBLEDORE_TEMPERATURE": "temperature",
         "DUMBLEDORE_MAX_REPLY_TOKENS": "max_reply_tokens",
         "DUMBLEDORE_SCREEN_CAPTURE": "screen_capture",
+        "DUMBLEDORE_SCREEN_WATCH": "screen_watch",
+        "DUMBLEDORE_SCREEN_WATCH_SECONDS": "screen_watch_seconds",
         "DUMBLEDORE_VISION_MODEL": "vision_model",
         "DUMBLEDORE_PLUGINS_DIR": "plugins_dir",
         "DUMBLEDORE_TEST_COMMAND": "test_command",
